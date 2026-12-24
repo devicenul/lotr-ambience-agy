@@ -1,0 +1,14 @@
+{
+  "name": "lotr-ambience",
+  "displayName": "Middle-earth Ambience",
+  "version": "1.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Subtle procedural Middle-earth ambient soundscapes for Antigravity across 9 realms (16 Light & Dark variants) with automatic Theme Rotator sync, randomized environmental SFX, rare musical vignettes, and drop-in audio file overrides.",
+  "suggestedPrompts": [
+    "Open Middle-earth Ambience",
+    "Set ambience to Rivendell",
+    "Mute Middle-earth Ambience"
+  ],
+  "repository": "https://github.com/devicenul/lotr-ambience-agy",
+  "author": "devicenul"
+}
