@@ -59,7 +59,8 @@ def main() -> int:
     with zipfile.ZipFile(OUT_ZIP, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
         for rel in included:
             full = ROOT / rel
-            info = zipfile.ZipInfo(rel.as_posix())
+            arcname = f"lotr-ambience/{rel.as_posix()}"
+            info = zipfile.ZipInfo(arcname)
             info.date_time = (2026, 1, 1, 0, 0, 0)
             info.compress_type = zipfile.ZIP_DEFLATED
             mode = 0o755 if rel.as_posix().endswith(".py") else 0o644

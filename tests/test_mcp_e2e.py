@@ -275,23 +275,25 @@ def test_dist_zip() -> None:
     with zipfile.ZipFile(DIST_ZIP, "r") as zf:
         names = set(zf.namelist())
         for req in (
-            "plugin.json",
-            "mcp_config.json",
-            "assets/logo.svg",
-            "server/ambience_mcp.py",
-            "ui/app.html",
-            "assets/audio/README.md",
+            "lotr-ambience/plugin.json",
+            "lotr-ambience/mcp_config.json",
+            "lotr-ambience/assets/logo.svg",
+            "lotr-ambience/server/ambience_mcp.py",
+            "lotr-ambience/ui/app.html",
+            "lotr-ambience/assets/audio/README.md",
         ):
             assert req in names, f"Missing {req} in {DIST_ZIP}"
         for bad_prefix in ("ui-src/", "node_modules/", ".git/", "tests/", "__pycache__/"):
             assert not any(n.startswith(bad_prefix) or f"/{bad_prefix}" in n for n in names), (
                 f"Forbidden path {bad_prefix} found in {DIST_ZIP}"
             )
-        manifest = json.loads(zf.read("plugin.json").decode("utf-8"))
+        vignettes = [n for n in names if n.startswith("lotr-ambience/assets/audio/") and n.endswith("/vignette.mp3")]
+        assert len(vignettes) == 16, f"Expected 16 Lyria 4 vignettes in zip, found {len(vignettes)}"
+        manifest = json.loads(zf.read("lotr-ambience/plugin.json").decode("utf-8"))
         assert manifest["name"] == "lotr-ambience"
         assert manifest["displayName"] == "Middle-earth Ambience"
         assert manifest.get("logo") == "assets/logo.svg"
-    print(f"PASS: dist/lotr-ambience.zip verified ({len(names)} files, {DIST_ZIP.stat().st_size / 1024:.1f} KiB)")
+    print(f"PASS: dist/lotr-ambience.zip verified ({len(names)} files, 16 Lyria 4 vignettes, {DIST_ZIP.stat().st_size / 1024:.1f} KiB)")
 
 
 if __name__ == "__main__":

@@ -1,13 +1,13 @@
 # Credits & Audio Architecture
 
-## Procedural Web Audio Engine (Default)
+## Musical Vignettes (Lyria 4)
 
-All 16 Middle-earth soundscapes (continuous air beds, 96 randomized environmental SFX, stereo algorithmic convolution reverb, and 16 modal musical vignettes) are synthesized locally in real time using the browser's **Web Audio API**. No external audio files, network requests, or copyrighted recordings are bundled.
+All 16 sparse 18-second modal musical vignettes (`assets/audio/<variantId>/vignette.mp3`) were pre-generated offline using Google's **Lyria 4** (`lyria-4`) via the Gemini Interactions API, prompted strictly by acoustic instrumentation, musical modes, tempo, and mood (zero copyrighted film scores or motifs). Each track is loudness-normalized to **-24 LUFS** with smooth fade-in/fade-out tails and encoded at 96 kbps stereo MP3 for universal Web Audio API playback. Lyria outputs carry embedded SynthID/C2PA provenance metadata.
 
-## Drop-In Override Support (Optional)
+## Procedural Environmental Soundscapes (Web Audio API)
 
-The plugin includes a built-in override scanner for `assets/audio/<variantId>/` so users or future releases can drop in:
-- **Lyria-generated musical vignettes** (`vignette.opus` / `.mp3` / `.wav`)
-- **CC0 field recordings** for air beds (`bed.opus`) or individual ambient SFX (`sfx/<soundId>.opus`)
+Continuous air/room beds, 96 randomized environmental SFX (6 per variant), and stereo algorithmic convolution reverb are synthesized locally in real time using the browser's **Web Audio API** with zero external network requests.
 
-See [`assets/audio/README.md`](assets/audio/README.md) for exact folder and filename conventions.
+## Drop-In Override Support
+
+The built-in override scanner checks `assets/audio/<variantId>/` so you can also drop in custom or CC0 field recordings for air beds (`bed.mp3` / `.opus` / `.wav`) or individual ambient SFX (`sfx/<soundId>.mp3`), or swap any vignette. See [`assets/audio/README.md`](assets/audio/README.md) for conventions.
