@@ -109,12 +109,15 @@ export interface VignetteSpec {
   reverbSend: number;
 }
 
+export type ReverbProfile = "intimate" | "valley" | "citadel" | "cavern";
+
 export interface SoundscapeSpec {
   variantId: VariantId;
   realm: RealmId;
   realmName: string;
   mode: "light" | "dark";
   tagline: string;
+  reverbProfile: ReverbProfile;
   bed: BedSpec;
   sfx: [SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec];
   vignette: VignetteSpec;
@@ -144,6 +147,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Mordor Plains",
     mode: "dark",
     tagline: "Ash-choked volcanic plateau beneath Mount Doom",
+    reverbProfile: "cavern",
     bed: {
       label: "Volcanic Ash Draft",
       noise: "brown",
@@ -183,6 +187,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "The Shire",
     mode: "light",
     tagline: "Sunlit rolling meadows and gentle Hobbiton lanes",
+    reverbProfile: "valley",
     bed: {
       label: "Pastoral Meadow Air",
       noise: "pink",
@@ -222,6 +227,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "The Shire",
     mode: "dark",
     tagline: "Starlit hedgerows, glowing chimneys, and quiet fields",
+    reverbProfile: "valley",
     bed: {
       label: "Quiet Night Meadow",
       noise: "pink",
@@ -261,6 +267,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Hobbit Hole",
     mode: "light",
     tagline: "Warm sunlit study inside Bag End with kettle and parchment",
+    reverbProfile: "intimate",
     bed: {
       label: "Cozy Study Room Tone",
       noise: "brown",
@@ -300,6 +307,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Hobbit Hole",
     mode: "dark",
     tagline: "Crackling hearth, warm tea, and evening quiet under the Hill",
+    reverbProfile: "intimate",
     bed: {
       label: "Warm Hearth Ambience",
       noise: "brown",
@@ -339,6 +347,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Rivendell",
     mode: "light",
     tagline: "Golden autumn terraces above cascading Bruinen waterfalls",
+    reverbProfile: "valley",
     bed: {
       label: "Cascading Valley Falls",
       noise: "pink",
@@ -378,6 +387,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Rivendell",
     mode: "dark",
     tagline: "Moonlit Elven arches, glowing lanterns, and silver mist",
+    reverbProfile: "valley",
     bed: {
       label: "Nocturnal River Mist",
       noise: "pink",
@@ -417,6 +427,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Minas Tirith",
     mode: "light",
     tagline: "High white stone tiers swept by Pelennor mountain winds",
+    reverbProfile: "citadel",
     bed: {
       label: "High Mountain Wind",
       noise: "pink",
@@ -456,6 +467,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Minas Tirith",
     mode: "dark",
     tagline: "Torchlit battlements and the blazing watch-beacons of Gondor",
+    reverbProfile: "citadel",
     bed: {
       label: "Battlement Night Wind",
       noise: "brown",
@@ -495,6 +507,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Lothlórien",
     mode: "light",
     tagline: "Sun-dappled golden mallorn canopy and the Mirror glade",
+    reverbProfile: "valley",
     bed: {
       label: "Mallorn Canopy Air",
       noise: "pink",
@@ -534,6 +547,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Lothlórien",
     mode: "dark",
     tagline: "Starlit flets high in the silver-lit Golden Wood",
+    reverbProfile: "valley",
     bed: {
       label: "Starlit Forest Air",
       noise: "pink",
@@ -573,6 +587,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Mines of Moria",
     mode: "dark",
     tagline: "Vast echoing Dwarven halls of Khazad-dûm far beneath the peaks",
+    reverbProfile: "cavern",
     bed: {
       label: "Abyssal Cavern Draft",
       noise: "brown",
@@ -612,6 +627,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "The Grey Havens",
     mode: "light",
     tagline: "Sunlit Elven harbour looking west toward the Sundering Seas",
+    reverbProfile: "citadel",
     bed: {
       label: "Harbour Sea Wash",
       noise: "pink",
@@ -651,6 +667,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "The Grey Havens",
     mode: "dark",
     tagline: "Moonlit silver mist, gentle tide, and swan-ships at anchor",
+    reverbProfile: "citadel",
     bed: {
       label: "Moonlit Ocean Wash",
       noise: "brown",
@@ -690,6 +707,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Isengard",
     mode: "light",
     tagline: "Walled ring of Nan Curunír in its green, sunlit orchard days",
+    reverbProfile: "valley",
     bed: {
       label: "Ring Garden Breeze",
       noise: "pink",
@@ -729,6 +747,7 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
     realmName: "Isengard",
     mode: "dark",
     tagline: "Smoldering subterranean caverns and iron foundries beneath Orthanc",
+    reverbProfile: "cavern",
     bed: {
       label: "Foundry Pit Draft",
       noise: "brown",

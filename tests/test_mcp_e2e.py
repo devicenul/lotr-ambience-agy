@@ -93,6 +93,8 @@ def test_mcp_protocol_and_tools() -> None:
             caps = init["result"]["capabilities"]
             assert "tools" in caps and "resources" in caps
             assert init["result"]["serverInfo"]["name"] == "lotr-ambience"
+            plugin_manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+            assert init["result"]["serverInfo"]["version"] == plugin_manifest["version"]
 
             # 2. ping
             ping = client.request("ping")
@@ -119,6 +121,16 @@ def test_mcp_protocol_and_tools() -> None:
 
             for app_only in ("app_get_state", "app_update_prefs", "app_get_audio_clip"):
                 assert tools[app_only]["_meta"]["ui"]["visibility"] == ["app"]
+
+            set_props = tools["set_ambience"]["inputSchema"]["properties"]
+            for field in (
+                "bedVolume",
+                "sfxVolume",
+                "vignetteVolume",
+                "vignetteIntervalMin",
+                "vignetteIntervalMax",
+            ):
+                assert field in set_props, f"Missing {field} in set_ambience schema"
 
             # 4. resources/list & resources/read
             res_list = client.request("resources/list")
@@ -149,7 +161,7 @@ def test_mcp_protocol_and_tools() -> None:
             )["result"]["structuredContent"]
             assert light_state["resolved"]["variantId"] == "shire-light"
 
-            # 6. set_ambience switches to manual realm & persists
+            # 6. set_ambience switches to manual realm & persists full mixer/cadence prefs
             set_res = client.request(
                 "tools/call",
                 {
@@ -158,14 +170,24 @@ def test_mcp_protocol_and_tools() -> None:
                         "realm": "rivendell",
                         "dayNightOverride": "light",
                         "masterVolume": 0.35,
-                        "muted": False,
+                        "bedVolume": 0.55,
+                        "sfxVolume": 0.7,
+                        "vignetteVolume": 0.5,
                         "vignettesEnabled": True,
+                        "vignetteIntervalMin": 2.0,
+                        "vignetteIntervalMax": 4.0,
+                        "muted": False,
                     },
                 },
             )["result"]["structuredContent"]
             assert set_res["prefs"]["mode"] == "manual"
             assert set_res["resolved"]["variantId"] == "rivendell-light"
             assert set_res["prefs"]["masterVolume"] == 0.35
+            assert set_res["prefs"]["bedVolume"] == 0.55
+            assert set_res["prefs"]["sfxVolume"] == 0.7
+            assert set_res["prefs"]["vignetteVolume"] == 0.5
+            assert set_res["prefs"]["vignetteIntervalMin"] == 2.0
+            assert set_res["prefs"]["vignetteIntervalMax"] == 4.0
 
             # 7. app_update_prefs
             upd = client.request(
@@ -248,12 +270,20 @@ def test_override_scanner_and_clip_security() -> None:
         fake_root = Path(tmp) / "plugin"
         audio_dir = fake_root / "assets" / "audio" / "rivendell-light"
         (audio_dir / "sfx").mkdir(parents=True)
+        (audio_dir / "vignettes").mkdir(parents=True)
         (audio_dir / "vignette.opus").write_bytes(b"OggS-fake-opus-data")
+        (audio_dir / "vignette-2.mp3").write_bytes(b"ID3-fake-mp3-2")
+        (audio_dir / "vignettes" / "alt-theme.mp3").write_bytes(b"ID3-fake-mp3-alt")
         (audio_dir / "sfx" / "waterfalls.wav").write_bytes(b"RIFF-fake-wav")
 
         engine = mod.AmbienceEngine(plugin_root=fake_root, data_dir=Path(tmp) / "data")
         overrides = engine.scan_audio_overrides()
         assert overrides["rivendell-light"]["vignette"] == "rivendell-light/vignette.opus"
+        assert overrides["rivendell-light"]["vignettes"] == [
+            "rivendell-light/vignette.opus",
+            "rivendell-light/vignette-2.mp3",
+            "rivendell-light/vignettes/alt-theme.mp3",
+        ]
         assert overrides["rivendell-light"]["sfx"]["waterfalls"] == "rivendell-light/sfx/waterfalls.wav"
 
         clip = engine.get_audio_clip("rivendell-light/vignette.opus")
@@ -296,9 +326,59 @@ def test_dist_zip() -> None:
     print(f"PASS: dist/lotr-ambience.zip verified ({len(names)} files, 16 Lyria 4 vignettes, {DIST_ZIP.stat().st_size / 1024:.1f} KiB)")
 
 
+def test_rotator_linked_mode_honors_slot_variant() -> None:
+    sys.path.insert(0, str(ROOT / "server"))
+    import ambience_mcp as mod  # type: ignore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        rotator_state = tmp_path / "rotator_state.json"
+        # Simulate Linked Mode where both dark and light slots hold a Light theme (shire-light)
+        rotator_state.write_text(
+            json.dumps(
+                {
+                    "linkedMode": True,
+                    "dark": {
+                        "key": "the-shire/shire-light",
+                        "id": "shire-light",
+                        "label": "The Shire (Light)",
+                        "pluginDir": "the-shire",
+                        "mode": "light",
+                    },
+                    "light": {
+                        "key": "the-shire/shire-light",
+                        "id": "shire-light",
+                        "label": "The Shire (Light)",
+                        "pluginDir": "the-shire",
+                        "mode": "light",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        engine = mod.AmbienceEngine(
+            plugin_root=ROOT,
+            data_dir=tmp_path / "data",
+            rotator_state_path=rotator_state,
+        )
+        # In dayNightOverride='auto', hostTheme='dark' must honor slot['variantId'] ('shire-light')
+        res_auto = engine.resolve_active(host_theme="dark")
+        assert res_auto["variantId"] == "shire-light", f"Expected shire-light, got {res_auto}"
+        assert res_auto["mode"] == "light"
+
+        # Explicitly forcing dayNightOverride='dark' overrides to 'shire-dark'
+        engine.update_prefs({"dayNightOverride": "dark"}, host_theme="dark")
+        res_forced = engine.resolve_active(host_theme="dark")
+        assert res_forced["variantId"] == "shire-dark", f"Expected shire-dark, got {res_forced}"
+        assert res_forced["mode"] == "dark"
+
+    print("PASS: Rotator Linked Mode honors slot['variantId'] in auto mode and respects explicit override")
+
+
 if __name__ == "__main__":
     test_mcp_protocol_and_tools()
     test_all_16_variant_mappings_and_real_rotator()
+    test_rotator_linked_mode_honors_slot_variant()
     test_override_scanner_and_clip_security()
     test_dist_zip()
     print("ALL E2E TESTS PASSED!")

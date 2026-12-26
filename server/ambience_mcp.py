@@ -23,10 +23,25 @@ from pathlib import Path
 from typing import Any
 
 SERVER_NAME = "lotr-ambience"
-SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 APP_URI = "ui://lotr-ambience/app.html"
 APP_MIME = "text/html;profile=mcp-app"
+OVERRIDES_CACHE_TTL_SEC = 30.0
+
+
+def _load_plugin_version(plugin_root: Path) -> str:
+    manifest = plugin_root / "plugin.json"
+    try:
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        version = str(data.get("version") or "").strip()
+        if version:
+            return version
+    except Exception:
+        pass
+    return "1.1.0"
+
+
+SERVER_VERSION = _load_plugin_version(Path(__file__).resolve().parent.parent)
 
 MAX_CLIP_BYTES = 700 * 1024  # 700 KiB raw -> < 1 MiB base64
 ALLOWED_AUDIO_EXTS = (".opus", ".mp3", ".wav")
@@ -269,6 +284,10 @@ class AmbienceEngine:
         self.lock = threading.RLock()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.prefs: dict[str, Any] = self._load_prefs()
+        self._rotator_cache_key: tuple[int, int, int] | None = None
+        self._rotator_cache_val: dict[str, Any] | None = None
+        self._overrides_cache_at: float = 0.0
+        self._overrides_cache_val: dict[str, Any] | None = None
 
     def _load_prefs(self) -> dict[str, Any]:
         if self.prefs_path.is_file():
@@ -294,8 +313,15 @@ class AmbienceEngine:
             "stepCounter": None,
         }
         if not self.rotator_state_path.is_file():
+            self._rotator_cache_key = None
+            self._rotator_cache_val = None
             return info
         try:
+            st = self.rotator_state_path.stat()
+            cache_key = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if cache_key == self._rotator_cache_key and self._rotator_cache_val is not None:
+                return dict(self._rotator_cache_val)
+
             raw = json.loads(self.rotator_state_path.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 return info
@@ -306,14 +332,30 @@ class AmbienceEngine:
             info["light"] = light_mapped
             info["lastRotatedAt"] = raw.get("lastRotatedAt")
             info["stepCounter"] = raw.get("stepCounter")
+            if "linkedMode" in raw:
+                info["linkedMode"] = bool(raw.get("linkedMode"))
+            if "paused" in raw:
+                info["paused"] = bool(raw.get("paused"))
+            self._rotator_cache_key = cache_key
+            self._rotator_cache_val = dict(info)
         except Exception as exc:
             print(f"[{SERVER_NAME}] Failed to read rotator state: {exc}", file=sys.stderr)
         return info
 
-    def scan_audio_overrides(self) -> dict[str, Any]:
-        """Scan assets/audio/<variantId>/ for optional .opus/.mp3/.wav overrides."""
+    def scan_audio_overrides(self, force: bool = False) -> dict[str, Any]:
+        """Scan assets/audio/<variantId>/ for optional .opus/.mp3/.wav overrides (cached 30s)."""
+        now_mono = time.monotonic()
+        if (
+            not force
+            and self._overrides_cache_val is not None
+            and (now_mono - self._overrides_cache_at) < OVERRIDES_CACHE_TTL_SEC
+        ):
+            return self._overrides_cache_val
+
         overrides: dict[str, Any] = {}
         if not self.audio_dir.is_dir():
+            self._overrides_cache_at = now_mono
+            self._overrides_cache_val = overrides
             return overrides
 
         ext_priority = {ext: idx for idx, ext in enumerate(ALLOWED_AUDIO_EXTS)}
@@ -325,13 +367,55 @@ class AmbienceEngine:
 
             entry: dict[str, Any] = {"sfx": {}}
 
-            # Check bed.<ext> and vignette.<ext>
-            for kind in ("bed", "vignette"):
-                for ext in ALLOWED_AUDIO_EXTS:
-                    candidate = vdir / f"{kind}{ext}"
-                    if candidate.is_file() and candidate.stat().st_size <= MAX_CLIP_BYTES:
-                        entry[kind] = f"{variant_id}/{candidate.name}"
-                        break
+            # Check bed.<ext>
+            for ext in ALLOWED_AUDIO_EXTS:
+                candidate = vdir / f"bed{ext}"
+                if candidate.is_file() and candidate.stat().st_size <= MAX_CLIP_BYTES:
+                    entry["bed"] = f"{variant_id}/{candidate.name}"
+                    break
+
+            # Check vignette.<ext>, vignette-*.<ext>, and vignettes/*.<ext>
+            vignette_by_stem: dict[str, tuple[int, str]] = {}
+            for f in sorted(vdir.iterdir(), key=lambda p: p.name.lower()):
+                if not f.is_file():
+                    continue
+                ext = f.suffix.lower()
+                if ext not in ext_priority:
+                    continue
+                stem = f.stem.lower()
+                if stem != "vignette" and not stem.startswith("vignette-"):
+                    continue
+                if f.stat().st_size > MAX_CLIP_BYTES:
+                    continue
+                prio = ext_priority[ext]
+                key = f"root/{stem}"
+                if key not in vignette_by_stem or prio < vignette_by_stem[key][0]:
+                    vignette_by_stem[key] = (prio, f"{variant_id}/{f.name}")
+
+            vig_dir = vdir / "vignettes"
+            if vig_dir.is_dir():
+                for f in sorted(vig_dir.iterdir(), key=lambda p: p.name.lower()):
+                    if not f.is_file():
+                        continue
+                    ext = f.suffix.lower()
+                    if ext not in ext_priority:
+                        continue
+                    if f.stat().st_size > MAX_CLIP_BYTES:
+                        continue
+                    prio = ext_priority[ext]
+                    key = f"sub/{f.stem.lower()}"
+                    if key not in vignette_by_stem or prio < vignette_by_stem[key][0]:
+                        vignette_by_stem[key] = (prio, f"{variant_id}/vignettes/{f.name}")
+
+            if vignette_by_stem:
+                # Ensure primary 'vignette.<ext>' is first if present
+                ordered_keys = sorted(
+                    vignette_by_stem.keys(),
+                    key=lambda k: (0 if k == "root/vignette" else 1, k),
+                )
+                vig_paths = [vignette_by_stem[k][1] for k in ordered_keys]
+                entry["vignette"] = vig_paths[0]
+                entry["vignettes"] = vig_paths
 
             # Check sfx/<soundId>.<ext>
             sfx_dir = vdir / "sfx"
@@ -355,6 +439,8 @@ class AmbienceEngine:
             if entry.get("bed") or entry.get("vignette") or entry["sfx"]:
                 overrides[variant_id] = entry
 
+        self._overrides_cache_at = now_mono
+        self._overrides_cache_val = overrides
         return overrides
 
     def get_audio_clip(self, clip_path: str) -> dict[str, Any]:
@@ -402,7 +488,10 @@ class AmbienceEngine:
             slot = rotator.get(effective_mode) or rotator.get("dark") or rotator.get("light")
             if slot:
                 realm_id = slot["realm"]
-                variant_id = resolve_variant(realm_id, effective_mode)
+                if self.prefs["dayNightOverride"] == "auto" and slot.get("variantId") in VALID_VARIANT_SET:
+                    variant_id = slot["variantId"]
+                else:
+                    variant_id = resolve_variant(realm_id, effective_mode)
                 source = "rotator"
                 synced = True
             else:
@@ -636,10 +725,15 @@ class StdioMCPServer:
                             "maximum": 1.0,
                             "description": "Master volume (0.0 to 1.0; default 0.25).",
                         },
+                        "bedVolume": prefs_props["bedVolume"],
+                        "sfxVolume": prefs_props["sfxVolume"],
+                        "vignetteVolume": prefs_props["vignetteVolume"],
                         "vignettesEnabled": {
                             "type": "boolean",
                             "description": "Enable or disable rare musical vignettes.",
                         },
+                        "vignetteIntervalMin": prefs_props["vignetteIntervalMin"],
+                        "vignetteIntervalMax": prefs_props["vignetteIntervalMax"],
                     },
                     "additionalProperties": False,
                 },

@@ -55,10 +55,25 @@ interface ServerPayload {
     light: RotatorSlot | null;
     lastRotatedAt?: string | null;
     stepCounter?: number | null;
+    linkedMode?: boolean;
+    paused?: boolean;
   };
   overrides: OverridesMap;
   serverTimeEpoch?: number;
 }
+
+interface CadencePreset {
+  id: "rare" | "occasional" | "frequent";
+  label: string;
+  min: number;
+  max: number;
+}
+
+const CADENCE_PRESETS: CadencePreset[] = [
+  { id: "rare", label: "Rare", min: 6.0, max: 12.0 },
+  { id: "occasional", label: "Occasional", min: 4.0, max: 8.0 },
+  { id: "frequent", label: "Frequent", min: 2.0, max: 4.0 },
+];
 
 const DEFAULT_PREFS: Prefs = {
   mode: "auto",
@@ -95,8 +110,15 @@ let saveDebounceTimer: number | null = null;
 let pendingPatch: Partial<Prefs> = {};
 let pollTimer: number | null = null;
 let vignettePlayingTitle: string | null = null;
+let dimmed = false;
 
-const app = new App({ name: "Middle-earth Ambience", version: "1.0.0" }, {});
+// State diffing & active-slider protection
+let lastRenderFingerprint = "";
+let isSliderDragging = false;
+let pendingRenderAfterSlider = false;
+let latestRequestSeq = 0;
+
+const app = new App({ name: "Middle-earth Ambience", version: "1.1.0" }, {});
 
 const engine = new MiddleEarthAudioEngine({
   onSfxFired: (soundId, durationMs) => {
@@ -118,7 +140,7 @@ const engine = new MiddleEarthAudioEngine({
     updateVignetteButton();
   },
   onRunningChanged: () => {
-    render();
+    scheduleRender(true);
   },
   loadOverrideClip: async (clipPath: string): Promise<AudioClipData | null> => {
     try {
@@ -134,6 +156,49 @@ const engine = new MiddleEarthAudioEngine({
   },
 });
 
+function endSliderInteraction(): void {
+  if (!isSliderDragging) return;
+  isSliderDragging = false;
+  if (pendingRenderAfterSlider) {
+    scheduleRender(true);
+  }
+}
+
+window.addEventListener("pointerup", endSliderInteraction);
+window.addEventListener("pointercancel", endSliderInteraction);
+window.addEventListener("blur", endSliderInteraction);
+
+function computeRenderFingerprint(): string {
+  return JSON.stringify({
+    prefs: state.prefs,
+    resolved: state.resolved,
+    rotator: {
+      available: state.rotator.available,
+      darkId: state.rotator.dark?.variantId ?? null,
+      darkLabel: state.rotator.dark?.sourceLabel ?? null,
+      lightId: state.rotator.light?.variantId ?? null,
+      lightLabel: state.rotator.light?.sourceLabel ?? null,
+    },
+    overrides: state.overrides,
+    running: engine.isRunning(),
+    dimmed,
+  });
+}
+
+function scheduleRender(force = false): void {
+  const fp = computeRenderFingerprint();
+  if (!force && fp === lastRenderFingerprint) {
+    return;
+  }
+  if (!force && isSliderDragging) {
+    pendingRenderAfterSlider = true;
+    return;
+  }
+  pendingRenderAfterSlider = false;
+  lastRenderFingerprint = fp;
+  render();
+}
+
 function resolveLocalVariant(payload: ServerPayload): ResolvedState {
   const prefs = payload.prefs;
   const effectiveMode: "light" | "dark" =
@@ -142,6 +207,7 @@ function resolveLocalVariant(payload: ServerPayload): ResolvedState {
   let realm: RealmId = prefs.manualRealm;
   let source: "rotator" | "manual" = "manual";
   let synced = false;
+  let forcedVariantId: VariantId | null = null;
 
   if (prefs.mode === "auto" && payload.rotator?.available) {
     const slot = payload.rotator[effectiveMode] || payload.rotator.dark || payload.rotator.light;
@@ -149,15 +215,22 @@ function resolveLocalVariant(payload: ServerPayload): ResolvedState {
       realm = slot.realm;
       source = "rotator";
       synced = true;
+      // Honor slot.variantId directly in Linked Mode when dayNightOverride is "auto"
+      if (prefs.dayNightOverride === "auto" && slot.variantId && SOUNDSCAPES[slot.variantId]) {
+        forcedVariantId = slot.variantId;
+      }
     }
   }
 
   const meta = REALM_LIST.find((r) => r.id === realm) || REALM_LIST[1];
-  const finalMode: "light" | "dark" = meta.darkOnly ? "dark" : effectiveMode;
-  const variantId = `${meta.id}-${finalMode}` as VariantId;
+  const variantId: VariantId =
+    forcedVariantId ||
+    ((`${meta.id}-${meta.darkOnly ? "dark" : effectiveMode}`) as VariantId);
+  const validVariantId: VariantId = SOUNDSCAPES[variantId] ? variantId : "shire-dark";
+  const finalMode: "light" | "dark" = validVariantId.endsWith("-light") ? "light" : "dark";
 
   return {
-    variantId: SOUNDSCAPES[variantId] ? variantId : "shire-dark",
+    variantId: validVariantId,
     realm: meta.id,
     realmName: meta.name,
     darkOnly: meta.darkOnly,
@@ -169,7 +242,6 @@ function resolveLocalVariant(payload: ServerPayload): ResolvedState {
 
 function applyServerPayload(payload: ServerPayload | undefined, shouldRender = true): void {
   if (!payload || !payload.prefs) return;
-  const prevVariant = state.resolved.variantId;
   state = {
     ...payload,
     resolved: resolveLocalVariant(payload),
@@ -187,21 +259,24 @@ function applyServerPayload(payload: ServerPayload | undefined, shouldRender = t
     muted: state.prefs.muted,
   });
 
-  if (engine.isRunning() && state.resolved.variantId !== prevVariant) {
-    void engine.setVariant(state.resolved.variantId);
-  }
+  void engine.setVariant(state.resolved.variantId);
 
   if (shouldRender) {
-    render();
+    scheduleRender(false);
   }
 }
 
 async function fetchState(): Promise<void> {
+  if (saveDebounceTimer !== null || Object.keys(pendingPatch).length > 0) {
+    return;
+  }
+  const reqSeq = ++latestRequestSeq;
   try {
     const res = await app.callServerTool({
       name: "app_get_state",
       arguments: { hostTheme },
     });
+    if (reqSeq !== latestRequestSeq) return;
     const sc = res.structuredContent as ServerPayload | undefined;
     if (sc) applyServerPayload(sc, true);
   } catch {
@@ -210,6 +285,8 @@ async function fetchState(): Promise<void> {
 }
 
 function persistPrefs(patch: Partial<Prefs>, immediate = false): void {
+  ++latestRequestSeq;
+
   // Optimistic local update
   state = {
     ...state,
@@ -228,9 +305,7 @@ function persistPrefs(patch: Partial<Prefs>, immediate = false): void {
     muted: state.prefs.muted,
   });
 
-  if (engine.isRunning()) {
-    void engine.setVariant(state.resolved.variantId);
-  }
+  void engine.setVariant(state.resolved.variantId);
 
   pendingPatch = { ...pendingPatch, ...patch };
   if (saveDebounceTimer !== null) {
@@ -239,6 +314,7 @@ function persistPrefs(patch: Partial<Prefs>, immediate = false): void {
   }
 
   const flush = async () => {
+    const flushSeq = ++latestRequestSeq;
     const toSend = { ...pendingPatch, hostTheme };
     pendingPatch = {};
     try {
@@ -246,6 +322,7 @@ function persistPrefs(patch: Partial<Prefs>, immediate = false): void {
         name: "app_update_prefs",
         arguments: toSend,
       });
+      if (flushSeq !== latestRequestSeq) return;
       const sc = res.structuredContent as ServerPayload | undefined;
       if (sc) applyServerPayload(sc, true);
     } catch {
@@ -263,10 +340,11 @@ function persistPrefs(patch: Partial<Prefs>, immediate = false): void {
   }
 }
 
-function startRotatorPolling(): void {
+function startStatePolling(): void {
   if (pollTimer !== null) window.clearInterval(pollTimer);
   pollTimer = window.setInterval(() => {
-    if (state.prefs.mode === "auto") {
+    // Poll in BOTH auto and manual modes (with state diffing) so agent set_ambience updates reflect promptly
+    if (!document.hidden) {
       void fetchState();
     }
   }, 5000);
@@ -280,15 +358,45 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function getActiveCadence(prefs: Prefs): CadencePreset | null {
+  for (const preset of CADENCE_PRESETS) {
+    if (
+      Math.abs(prefs.vignetteIntervalMin - preset.min) < 0.25 &&
+      Math.abs(prefs.vignetteIntervalMax - preset.max) < 0.25
+    ) {
+      return preset;
+    }
+  }
+  return null;
+}
+
 function updateVignetteButton(): void {
   const btn = document.getElementById("btn-play-vignette");
   if (!btn) return;
   if (vignettePlayingTitle) {
     btn.classList.add("playing");
     btn.textContent = "Playing Vignette…";
+    btn.setAttribute("aria-pressed", "true");
+    btn.setAttribute("title", "Click to stop vignette");
   } else {
     btn.classList.remove("playing");
     btn.textContent = "Play Vignette";
+    btn.setAttribute("aria-pressed", "false");
+    btn.setAttribute("title", "Play musical vignette now");
+  }
+}
+
+async function toggleMainAudio(): Promise<void> {
+  if (!engine.isRunning()) {
+    if (state.prefs.muted) {
+      persistPrefs({ muted: false }, true);
+    }
+    await engine.start(state.resolved.variantId);
+    scheduleRender(true);
+  } else {
+    const nextMuted = !state.prefs.muted;
+    persistPrefs({ muted: nextMuted }, true);
+    scheduleRender(true);
   }
 }
 
@@ -316,6 +424,15 @@ function render(): void {
 
   const pct = (v: number) => `${Math.round(v * 100)}%`;
 
+  const variantOverrides = state.overrides?.[res.variantId];
+  const hasLyriaVignette = Boolean(
+    variantOverrides?.vignette ||
+      (variantOverrides?.vignettes && variantOverrides.vignettes.length > 0)
+  );
+
+  const activeCadence = getActiveCadence(prefs);
+  const cadenceLabel = activeCadence ? activeCadence.label : "Custom";
+
   const sfxPillsHtml = spec.sfx
     .map((s) => {
       const activeCls = firingSfxTimers.has(s.id) ? " firing" : "";
@@ -336,9 +453,16 @@ function render(): void {
       .filter(Boolean)
       .join(" ");
     const sub = r.darkOnly ? "Dark only" : "Light & Dark";
-    return `<button type="button" class="${cls}" data-realm-id="${escapeHtml(r.id)}">
+    return `<button type="button" class="${cls}" data-realm-id="${escapeHtml(r.id)}" aria-pressed="${isActive ? "true" : "false"}">
       <span>${escapeHtml(r.shortName)}</span>
       <span class="realm-sub">${sub}</span>
+    </button>`;
+  }).join("");
+
+  const cadencePillsHtml = CADENCE_PRESETS.map((preset) => {
+    const active = activeCadence?.id === preset.id;
+    return `<button type="button" class="seg-btn${active ? " active" : ""}" data-cadence="${preset.id}" aria-pressed="${active ? "true" : "false"}" title="${preset.min}–${preset.max} min">
+      ${preset.label}
     </button>`;
   }).join("");
 
@@ -376,9 +500,14 @@ function render(): void {
             </span>
           </div>
         </div>
-        <button type="button" id="btn-toggle-audio" class="btn-primary${isAudible ? " active" : ""}">
-          ${escapeHtml(mainBtnLabel)}
-        </button>
+        <div class="hero-actions">
+          <button type="button" id="btn-dim" class="btn-secondary${dimmed ? " active" : ""}" aria-pressed="${dimmed ? "true" : "false"}" title="Focus dim (-6 dB)">
+            Dim (-6 dB)
+          </button>
+          <button type="button" id="btn-toggle-audio" class="btn-primary${isAudible ? " active" : ""}" aria-pressed="${isAudible ? "true" : "false"}" title="${escapeHtml(mainBtnLabel)} (M)">
+            ${escapeHtml(mainBtnLabel)}
+          </button>
+        </div>
       </div>
     </section>
 
@@ -399,10 +528,13 @@ function render(): void {
       </div>
       <div class="vignette-row">
         <div class="vignette-info">
-          <span class="vignette-name">♪ ${escapeHtml(spec.vignette.title)}</span>
-          <span class="vignette-sub">${escapeHtml(spec.vignette.modeName)} · Rare ${Math.round(prefs.vignetteIntervalMin)}–${Math.round(prefs.vignetteIntervalMax)} min</span>
+          <span class="vignette-title-row">
+            <span class="vignette-name">♪ ${escapeHtml(spec.vignette.title)}</span>
+            ${hasLyriaVignette ? '<span class="badge badge-lyria">Lyria 4</span>' : ""}
+          </span>
+          <span class="vignette-sub">${escapeHtml(spec.vignette.modeName)} · ${cadenceLabel} (${Math.round(prefs.vignetteIntervalMin)}–${Math.round(prefs.vignetteIntervalMax)} min)</span>
         </div>
-        <button type="button" id="btn-play-vignette" class="btn-secondary${vignettePlayingTitle ? " playing" : ""}">
+        <button type="button" id="btn-play-vignette" class="btn-secondary${vignettePlayingTitle ? " playing" : ""}" aria-pressed="${vignettePlayingTitle ? "true" : "false"}" title="${vignettePlayingTitle ? "Click to stop vignette" : "Play musical vignette now"}">
           ${vignettePlayingTitle ? "Playing Vignette…" : "Play Vignette"}
         </button>
       </div>
@@ -411,7 +543,7 @@ function render(): void {
     <section class="card">
       <div class="card-header">
         <h2 class="card-title">Mixer</h2>
-        <span class="bed-meta">${prefs.muted ? "Muted" : isAudible ? "Playing" : "Standby"}</span>
+        <span class="bed-meta">${prefs.muted ? "Muted" : isAudible ? (dimmed ? "Playing (Dimmed)" : "Playing") : "Standby"}</span>
       </div>
       <div class="slider-group">
         <div class="slider-row">
@@ -450,8 +582,11 @@ function render(): void {
       <div class="toggle-row">
         <label class="switch">
           <input id="chk-vignettes" type="checkbox" ${prefs.vignettesEnabled ? "checked" : ""} />
-          <span>Rare musical vignettes (${Math.round(prefs.vignetteIntervalMin)}–${Math.round(prefs.vignetteIntervalMax)} min)</span>
+          <span>Musical vignettes (${Math.round(prefs.vignetteIntervalMin)}–${Math.round(prefs.vignetteIntervalMax)} min)</span>
         </label>
+        <div class="cadence-segmented" role="group" aria-label="Vignette Cadence">
+          ${cadencePillsHtml}
+        </div>
       </div>
     </section>
 
@@ -461,10 +596,10 @@ function render(): void {
       </div>
 
       <div class="segmented" role="group" aria-label="Sync Mode">
-        <button type="button" class="seg-btn${prefs.mode === "auto" ? " active" : ""}" data-sync-mode="auto">
+        <button type="button" class="seg-btn${prefs.mode === "auto" ? " active" : ""}" data-sync-mode="auto" aria-pressed="${prefs.mode === "auto" ? "true" : "false"}">
           Follow Theme Rotator (Auto)
         </button>
-        <button type="button" class="seg-btn${prefs.mode === "manual" ? " active" : ""}" data-sync-mode="manual">
+        <button type="button" class="seg-btn${prefs.mode === "manual" ? " active" : ""}" data-sync-mode="manual" aria-pressed="${prefs.mode === "manual" ? "true" : "false"}">
           Manual Realm
         </button>
       </div>
@@ -485,13 +620,13 @@ function render(): void {
 
       <div class="section-label">Day / Night Variant</div>
       <div class="segmented" role="group" aria-label="Day/Night Mode">
-        <button type="button" class="seg-btn${prefs.dayNightOverride === "auto" ? " active" : ""}" data-day-night="auto">
+        <button type="button" class="seg-btn${prefs.dayNightOverride === "auto" ? " active" : ""}" data-day-night="auto" aria-pressed="${prefs.dayNightOverride === "auto" ? "true" : "false"}">
           Auto (IDE)
         </button>
-        <button type="button" class="seg-btn${prefs.dayNightOverride === "light" ? " active" : ""}" data-day-night="light">
+        <button type="button" class="seg-btn${prefs.dayNightOverride === "light" ? " active" : ""}" data-day-night="light" aria-pressed="${prefs.dayNightOverride === "light" ? "true" : "false"}">
           Light
         </button>
-        <button type="button" class="seg-btn${prefs.dayNightOverride === "dark" ? " active" : ""}" data-day-night="dark">
+        <button type="button" class="seg-btn${prefs.dayNightOverride === "dark" ? " active" : ""}" data-day-night="dark" aria-pressed="${prefs.dayNightOverride === "dark" ? "true" : "false"}">
           Dark
         </button>
       </div>
@@ -503,22 +638,23 @@ function render(): void {
 
 function bindEvents(): void {
   const toggleBtn = document.getElementById("btn-toggle-audio");
-  toggleBtn?.addEventListener("click", async () => {
-    if (!engine.isRunning()) {
-      if (state.prefs.muted) {
-        persistPrefs({ muted: false }, true);
-      }
-      await engine.start(state.resolved.variantId);
-      render();
-    } else {
-      const nextMuted = !state.prefs.muted;
-      persistPrefs({ muted: nextMuted }, true);
-      render();
-    }
+  toggleBtn?.addEventListener("click", () => {
+    void toggleMainAudio();
+  });
+
+  const dimBtn = document.getElementById("btn-dim");
+  dimBtn?.addEventListener("click", () => {
+    dimmed = !dimmed;
+    engine.setDimmed(dimmed);
+    scheduleRender(true);
   });
 
   const vigBtn = document.getElementById("btn-play-vignette");
   vigBtn?.addEventListener("click", async () => {
+    if (engine.isVignettePlaying()) {
+      engine.stopVignette();
+      return;
+    }
     if (state.prefs.muted) {
       persistPrefs({ muted: false }, true);
     }
@@ -539,7 +675,20 @@ function bindEvents(): void {
   const bindSlider = (id: string, valId: string, key: keyof Prefs) => {
     const input = document.getElementById(id) as HTMLInputElement | null;
     const valEl = document.getElementById(valId);
-    input?.addEventListener("input", () => {
+    if (!input) return;
+
+    input.addEventListener("pointerdown", (e: PointerEvent) => {
+      isSliderDragging = true;
+      try {
+        input.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if pointer capture is unavailable
+      }
+    });
+    input.addEventListener("pointerup", endSliderInteraction);
+    input.addEventListener("pointercancel", endSliderInteraction);
+
+    input.addEventListener("input", () => {
       const v = Math.max(0, Math.min(1, Number(input.value) / 100));
       if (valEl) valEl.textContent = `${Math.round(v * 100)}%`;
       persistPrefs({ [key]: v } as Partial<Prefs>, false);
@@ -554,6 +703,24 @@ function bindEvents(): void {
   const chkVig = document.getElementById("chk-vignettes") as HTMLInputElement | null;
   chkVig?.addEventListener("change", () => {
     persistPrefs({ vignettesEnabled: chkVig.checked }, true);
+    scheduleRender(true);
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-cadence]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const preset = CADENCE_PRESETS.find((p) => p.id === el.dataset.cadence);
+      if (preset) {
+        persistPrefs(
+          {
+            vignettesEnabled: true,
+            vignetteIntervalMin: preset.min,
+            vignetteIntervalMax: preset.max,
+          },
+          true
+        );
+        scheduleRender(true);
+      }
+    });
   });
 
   document.querySelectorAll<HTMLElement>("[data-sync-mode]").forEach((el) => {
@@ -561,7 +728,7 @@ function bindEvents(): void {
       const mode = el.dataset.syncMode as "auto" | "manual";
       if (mode === "auto" || mode === "manual") {
         persistPrefs({ mode }, true);
-        render();
+        scheduleRender(true);
       }
     });
   });
@@ -571,7 +738,7 @@ function bindEvents(): void {
       const realm = el.dataset.realmId as RealmId;
       if (realm) {
         persistPrefs({ mode: "manual", manualRealm: realm }, true);
-        render();
+        scheduleRender(true);
       }
     });
   });
@@ -581,16 +748,58 @@ function bindEvents(): void {
       const val = el.dataset.dayNight as "auto" | "light" | "dark";
       if (val === "auto" || val === "light" || val === "dark") {
         persistPrefs({ dayNightOverride: val }, true);
-        render();
+        scheduleRender(true);
       }
     });
   });
 }
 
+// Global keyboard shortcut: 'M' toggles mute / enables ambience
+window.addEventListener("keydown", (e: KeyboardEvent) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const target = e.target as HTMLElement | null;
+  if (
+    target &&
+    (target.tagName === "INPUT" ||
+      target.tagName === "TEXTAREA" ||
+      target.tagName === "SELECT" ||
+      target.isContentEditable)
+  ) {
+    return;
+  }
+  if (e.key === "m" || e.key === "M") {
+    e.preventDefault();
+    void toggleMainAudio();
+  }
+});
+
+// Clean up AudioContext & timers on unload
+window.addEventListener("pagehide", () => {
+  if (pollTimer !== null) {
+    window.clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  if (saveDebounceTimer !== null) {
+    window.clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = null;
+  }
+  engine.dispose();
+});
+
+// Immediately refresh state when panel becomes visible again
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    void fetchState();
+  }
+});
+
 // Register MCP App handlers BEFORE connect()
 app.ontoolresult = (result) => {
   const sc = result?.structuredContent as ServerPayload | undefined;
-  if (sc) applyServerPayload(sc, true);
+  if (sc) {
+    ++latestRequestSeq;
+    applyServerPayload(sc, true);
+  }
 };
 
 app.onhostcontextchanged = (ctx) => {
@@ -598,10 +807,8 @@ app.onhostcontextchanged = (ctx) => {
     hostTheme = ctx.theme === "light" ? "light" : "dark";
     applyDocumentTheme(ctx.theme);
     state.resolved = resolveLocalVariant(state);
-    if (engine.isRunning()) {
-      void engine.setVariant(state.resolved.variantId);
-    }
-    render();
+    void engine.setVariant(state.resolved.variantId);
+    scheduleRender(true);
   }
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
@@ -609,7 +816,7 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function init(): Promise<void> {
-  render();
+  scheduleRender(true);
   try {
     await app.connect();
     const ctx = app.getHostContext();
@@ -621,10 +828,10 @@ async function init(): Promise<void> {
       applyHostStyleVariables(ctx.styles.variables);
     }
     await fetchState();
-    startRotatorPolling();
+    startStatePolling();
   } catch {
     // Allow standalone browser preview if not inside MCP host
-    render();
+    scheduleRender(true);
   }
 }
 
