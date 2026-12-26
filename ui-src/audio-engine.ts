@@ -1096,7 +1096,7 @@ export class MiddleEarthAudioEngine {
 
     const gen = this.sfxSchedulerGen;
 
-    // Aggregate Poisson rate across all 6 SFX
+    // Aggregate Poisson rate across all SFX (6 core + 2 rare storytelling micro-SFX)
     let totalRate = 0;
     for (const sfx of spec.sfx) {
       const meanSec = Math.max(2, (sfx.minSec + sfx.maxSec) * 0.5);
@@ -1851,6 +1851,289 @@ export class MiddleEarthAudioEngine {
           spawnNoise("pink", 0.26, "bandpass", 1150 * fScale, 820 * fScale, 3.0, 0.02, 0.22, t);
         });
         break;
+
+      case "sheep-bleat": {
+        // Distant pastoral sheep bleat with gentle formant filtering and subtle vocal warble
+        dur = 1.35 * dScale;
+        const safeDur = Math.max(0.03, 0.88 * dScale);
+        const safeAttack = Math.min(0.09, safeDur * 0.85);
+        const osc = ctx.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(305 * fScale, now);
+        osc.frequency.exponentialRampToValueAtTime(265 * fScale, now + safeDur);
+
+        const vib = ctx.createOscillator();
+        vib.type = "sine";
+        vib.frequency.value = randRange(15, 19);
+        const vibGain = ctx.createGain();
+        vibGain.gain.value = 14 * fScale;
+        vib.connect(vibGain);
+        vibGain.connect(osc.frequency);
+
+        const formant = ctx.createBiquadFilter();
+        formant.type = "bandpass";
+        formant.frequency.setValueAtTime(760 * fScale, now);
+        formant.frequency.exponentialRampToValueAtTime(590 * fScale, now + safeDur);
+        formant.Q.value = 3.4;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 1350 * fScale;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.26, now + safeAttack);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
+
+        osc.connect(formant);
+        formant.connect(lp);
+        lp.connect(env);
+        env.connect(ch.input);
+
+        osc.start(now);
+        vib.start(now);
+        osc.stop(now + safeDur + 0.05);
+        vib.stop(now + safeDur + 0.05);
+        break;
+      }
+
+      case "grass-sway":
+        // Soft breeze sweeping through tall grass or autumn leaves
+        dur = 3.4 * dScale;
+        spawnNoise("pink", dur, "bandpass", 920 * fScale, 1580 * fScale, 1.5, 1.1, 0.42, 0);
+        spawnNoise("pink", dur * 0.78, "bandpass", 1420 * fScale, 780 * fScale, 1.8, 0.9, 0.28, 0.45);
+        break;
+
+      case "teacup-clink":
+        // Delicate warm porcelain teacup & saucer clink
+        dur = 0.95;
+        spawnTone("sine", 2180 * fScale, 2165 * fScale, 0.42, 0.005, 0.24, 0, {
+          type: "lowpass",
+          freqStart: 4200,
+        });
+        spawnTone("sine", 3360 * fScale, 3340 * fScale, 0.28, 0.005, 0.11, 0.015, {
+          type: "lowpass",
+          freqStart: 4600,
+        });
+        spawnTone("triangle", 1420 * fScale, 1390 * fScale, 0.16, 0.006, 0.12, 0.12, {
+          type: "lowpass",
+          freqStart: 2800,
+        });
+        break;
+
+      case "harp-fifth": {
+        // Distant single harp open-fifth harmonic (root + 5th + faint octave overtone)
+        dur = 4.2 * dScale;
+        const rootHz = 293.66 * fScale; // D4 base
+        const fifthHz = rootHz * 1.498;
+        spawnTone("triangle", rootHz, rootHz * 0.998, 3.2 * dScale, 0.025, 0.22, 0, {
+          type: "lowpass",
+          freqStart: 1850 * fScale,
+          freqEnd: 560 * fScale,
+          q: 1.0,
+        });
+        spawnTone("sine", rootHz * 2, rootHz * 2, 2.2 * dScale, 0.03, 0.08, 0.02);
+        spawnTone("triangle", fifthHz, fifthHz * 0.998, 3.4 * dScale, 0.028, 0.18, 0.34, {
+          type: "lowpass",
+          freqStart: 2200 * fScale,
+          freqEnd: 680 * fScale,
+          q: 1.0,
+        });
+        spawnTone("sine", fifthHz * 2, fifthHz * 2, 2.0 * dScale, 0.03, 0.06, 0.36);
+        break;
+      }
+
+      case "pebble-eddy": {
+        // Soft water-over-pebbles eddy swirl with gentle sub-surface bubbles
+        dur = 3.3 * dScale;
+        spawnNoise("pink", dur, "bandpass", 640 * fScale, 1020 * fScale, 1.7, 0.85, 0.42, 0);
+        const bubbles = 5 + Math.floor(Math.random() * 2);
+        for (let i = 0; i < bubbles; i++) {
+          const t = randRange(0.2, Math.max(0.4, dur - 0.55));
+          const f = randRange(540, 1080) * fScale;
+          spawnTone("sine", f, f * randRange(1.22, 1.45), 0.13, 0.014, 0.15, t, {
+            type: "lowpass",
+            freqStart: 2200,
+          });
+        }
+        break;
+      }
+
+      case "banner-snap":
+        // Soft cloth billow and crisp-yet-warm banner snap
+        dur = 1.65 * dScale;
+        spawnNoise("brown", 0.55, "bandpass", 190 * fScale, 280 * fScale, 1.4, 0.08, 0.52, 0);
+        spawnNoise("pink", 0.24, "bandpass", 460 * fScale, 220 * fScale, 1.5, 0.015, 0.56, 0.24);
+        spawnNoise("brown", 0.95, "bandpass", 240 * fScale, 160 * fScale, 1.8, 0.12, 0.32, 0.42);
+        break;
+
+      case "watch-bell":
+        // Distant bronze watchman bell tolling once across stone tiers
+        dur = 4.8 * dScale;
+        [
+          { ratio: 1.0, amp: 0.28, decay: 4.5 },
+          { ratio: 1.2, amp: 0.14, decay: 3.1 },
+          { ratio: 2.0, amp: 0.12, decay: 2.4 },
+          { ratio: 2.756, amp: 0.07, decay: 1.6 },
+        ].forEach((p) => {
+          spawnTone(
+            "sine",
+            196 * p.ratio * fScale,
+            195.4 * p.ratio * fScale,
+            p.decay * dScale,
+            0.025,
+            p.amp,
+            0,
+            { type: "lowpass", freqStart: 1650 * fScale }
+          );
+        });
+        break;
+
+      case "stone-whistle":
+        // High stonework wind whistle through narrow embrasures
+        dur = 3.8 * dScale;
+        spawnNoise("pink", dur, "bandpass", 540 * fScale, 810 * fScale, 16, 1.3, 0.44, 0);
+        spawnTone("sine", 620 * fScale, 735 * fScale, dur * 0.78, 1.15, 0.1, 0.25, {
+          type: "lowpass",
+          freqStart: 1600,
+        });
+        break;
+
+      case "crystal-chime": {
+        // Whisper-soft crystalline Elven wind-chime harmonic
+        dur = 3.6 * dScale;
+        const notes = [1046.5, 1479.98, 1975.53];
+        notes.forEach((hz, idx) => {
+          spawnTone(
+            "sine",
+            hz * fScale,
+            hz * 0.999 * fScale,
+            (2.8 - idx * 0.35) * dScale,
+            0.04,
+            0.16 / (idx + 1),
+            idx * 0.26,
+            { type: "lowpass", freqStart: 3600 }
+          );
+        });
+        break;
+      }
+
+      case "pebble-skitter": {
+        // Distant pebble skitter bouncing down stone stairs
+        const bounces = 7 + Math.floor(Math.random() * 3);
+        let cursor = 0;
+        for (let i = 0; i < bounces; i++) {
+          const amp = 0.36 * Math.pow(0.84, i);
+          const f = randRange(820, 1750) * fScale;
+          spawnNoise("white", 0.038, "bandpass", f, f * 0.68, 3.8, 0.004, amp, cursor);
+          spawnTone("triangle", randRange(260, 420) * fScale, 180 * fScale, 0.045, 0.004, amp * 0.4, cursor, {
+            type: "lowpass",
+            freqStart: 1200,
+          });
+          cursor += randRange(0.08, 0.17) * (1 + i * 0.12);
+        }
+        dur = Math.max(1.8, cursor + 0.35);
+        break;
+      }
+
+      case "sub-groan":
+        // Ultra-low subterranean cavern groan
+        dur = 5.2 * dScale;
+        spawnNoise("brown", dur, "lowpass", 105 * fScale, 52 * fScale, 1.3, 1.8, 0.85, 0);
+        spawnTone("sawtooth", 48 * fScale, 36 * fScale, dur * 0.92, 1.6, 0.32, 0.15, {
+          type: "lowpass",
+          freqStart: 145 * fScale,
+          freqEnd: 78 * fScale,
+          q: 2.0,
+        });
+        break;
+
+      case "rigging-creak":
+        // Moored wooden mast and rope rigging creak
+        dur = 2.4 * dScale;
+        spawnTone("sawtooth", 162 * fScale, 122 * fScale, 1.05 * dScale, 0.18, 0.18, 0, {
+          type: "bandpass",
+          freqStart: 420 * fScale,
+          freqEnd: 260 * fScale,
+          q: 3.0,
+        });
+        spawnTone("sawtooth", 138 * fScale, 110 * fScale, 1.15 * dScale, 0.22, 0.15, 0.95, {
+          type: "bandpass",
+          freqStart: 360 * fScale,
+          freqEnd: 220 * fScale,
+          q: 3.2,
+        });
+        spawnNoise("brown", dur, "bandpass", 230 * fScale, 165 * fScale, 4.0, 0.35, 0.28, 0);
+        break;
+
+      case "dock-slap":
+        // Gentle dock piling water-slap and secondary lap
+        dur = 1.85 * dScale;
+        [0, 0.58].forEach((t, idx) => {
+          const amp = idx === 0 ? 1.0 : 0.58;
+          spawnTone("sine", 128 * fScale, 64 * fScale, 0.24, 0.012, 0.34 * amp, t);
+          spawnNoise("pink", 0.42, "bandpass", 520 * fScale, 240 * fScale, 1.6, 0.025, 0.42 * amp, t);
+        });
+        break;
+
+      case "anvil-strike":
+        // Distant subterranean anvil hammer double-strike
+        dur = 2.4 * dScale;
+        [0, 0.44].forEach((t, idx) => {
+          const mult = idx === 0 ? 1.0 : 0.82;
+          spawnTone("sine", 135 * fScale, 72 * fScale, 0.16, 0.005, 0.22 * mult, t);
+          [480, 995, 1520].forEach((hz, k) => {
+            spawnTone(
+              "triangle",
+              hz * fScale,
+              hz * 0.996 * fScale,
+              (1.35 / (k + 1)) * dScale,
+              0.005,
+              (0.2 * mult) / (k + 1),
+              t,
+              { type: "lowpass", freqStart: 2200 * fScale }
+            );
+          });
+        });
+        break;
+
+      case "quench-hiss":
+        // Low hot-iron quench steam hiss tapering into warm boil
+        dur = 3.0 * dScale;
+        spawnNoise("pink", 1.55 * dScale, "bandpass", 1850 * fScale, 720 * fScale, 1.6, 0.08, 0.46, 0);
+        spawnNoise("brown", dur * 0.85, "bandpass", 440 * fScale, 210 * fScale, 1.5, 0.25, 0.38, 0.22);
+        break;
+
+      case "volcanic-crack":
+        // Distant volcanic ground rumble-crack
+        dur = 4.4 * dScale;
+        spawnNoise("pink", 0.38, "lowpass", 620 * fScale, 160 * fScale, 1.2, 0.012, 0.58, 0);
+        spawnNoise("brown", dur, "lowpass", 145 * fScale, 62 * fScale, 1.3, 0.18, 0.85, 0.04);
+        spawnTone("sine", 54 * fScale, 33 * fScale, dur * 0.9, 0.12, 0.48, 0.03);
+        break;
+
+      case "chain-clank": {
+        // Faint distant iron gate/chain clank
+        dur = 2.1 * dScale;
+        const hits = [0, 0.24, 0.56];
+        hits.forEach((t, idx) => {
+          const amp = 0.22 * (1 - idx * 0.2);
+          spawnNoise("white", 0.06, "bandpass", 1250 * fScale, 680 * fScale, 3.2, 0.005, amp * 1.1, t);
+          [620, 1140, 1780].forEach((hz, k) => {
+            spawnTone(
+              "triangle",
+              hz * fScale,
+              hz * 0.99 * fScale,
+              0.42 / (k + 1),
+              0.005,
+              amp / (k + 1),
+              t,
+              { type: "lowpass", freqStart: 2000 * fScale }
+            );
+          });
+        });
+        break;
+      }
     }
 
     ch.cleanup(dur);

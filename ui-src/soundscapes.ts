@@ -69,7 +69,24 @@ export type SfxRecipe =
   | "sail-snap"
   | "bellows"
   | "anvil"
-  | "crow";
+  | "crow"
+  | "sheep-bleat"
+  | "grass-sway"
+  | "teacup-clink"
+  | "harp-fifth"
+  | "pebble-eddy"
+  | "banner-snap"
+  | "watch-bell"
+  | "stone-whistle"
+  | "crystal-chime"
+  | "pebble-skitter"
+  | "sub-groan"
+  | "rigging-creak"
+  | "dock-slap"
+  | "anvil-strike"
+  | "quench-hiss"
+  | "volcanic-crack"
+  | "chain-clank";
 
 export interface BedSpec {
   label: string;
@@ -94,6 +111,7 @@ export interface SfxSpec {
   freqScale?: number;
   durationScale?: number;
   reverbSend: number;
+  rare?: boolean;
 }
 
 export interface VignetteSpec {
@@ -119,7 +137,7 @@ export interface SoundscapeSpec {
   tagline: string;
   reverbProfile: ReverbProfile;
   bed: BedSpec;
-  sfx: [SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec];
+  sfx: [SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec, SfxSpec];
   vignette: VignetteSpec;
 }
 
@@ -166,6 +184,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "deep-tremor", label: "Deep Tremor", recipe: "tremor", minSec: 22, maxSec: 45, cooldownSec: 18, gain: 0.42, freqScale: 0.8, reverbSend: 0.5 },
       { id: "iron-march", label: "Distant Iron March", recipe: "march", minSec: 28, maxSec: 55, cooldownSec: 24, gain: 0.22, freqScale: 0.9, reverbSend: 0.55 },
       { id: "spire-whistle", label: "Spire Whistle", recipe: "whistle", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.18, freqScale: 0.72, reverbSend: 0.55 },
+      { id: "volcanic-crack", label: "Volcanic Crack", recipe: "volcanic-crack", minSec: 105, maxSec: 225, cooldownSec: 85, gain: 0.18, freqScale: 0.88, reverbSend: 0.56, rare: true },
+      { id: "iron-chain-clank", label: "Iron Chain Clank", recipe: "chain-clank", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.14, freqScale: 0.92, reverbSend: 0.58, rare: true },
     ],
     vignette: {
       title: "Shadow of Gorgoroth",
@@ -206,6 +226,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "cart-wheels", label: "Distant Cart Wheels", recipe: "cart", minSec: 26, maxSec: 52, cooldownSec: 22, gain: 0.2, freqScale: 1.0, reverbSend: 0.2 },
       { id: "oak-leaves", label: "Oak Leaves", recipe: "leaves", minSec: 11, maxSec: 23, cooldownSec: 7, gain: 0.24, freqScale: 1.0, reverbSend: 0.18 },
       { id: "pastoral-hush", label: "Pastoral Hush", recipe: "wind-gust", minSec: 15, maxSec: 32, cooldownSec: 12, gain: 0.18, freqScale: 0.9, durationScale: 1.35, reverbSend: 0.28 },
+      { id: "far-wain-rumble", label: "Far Cart Rumble", recipe: "cart", minSec: 95, maxSec: 210, cooldownSec: 75, gain: 0.13, freqScale: 0.78, reverbSend: 0.34, rare: true },
+      { id: "distant-sheep", label: "Distant Sheep", recipe: "sheep-bleat", minSec: 110, maxSec: 235, cooldownSec: 85, gain: 0.14, freqScale: 1.0, reverbSend: 0.38, rare: true },
     ],
     vignette: {
       title: "Morning Over Bywater",
@@ -246,6 +268,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "night-breeze", label: "Night Breeze", recipe: "wind-gust", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.24, freqScale: 0.85, reverbSend: 0.3 },
       { id: "firework-pop", label: "Distant Firework Pop", recipe: "firework", minSec: 32, maxSec: 65, cooldownSec: 28, gain: 0.22, freqScale: 0.95, reverbSend: 0.55 },
       { id: "wooden-latch", label: "Wooden Latch", recipe: "latch", minSec: 25, maxSec: 52, cooldownSec: 20, gain: 0.18, freqScale: 1.0, reverbSend: 0.22 },
+      { id: "distant-owl", label: "Distant Owl", recipe: "owl", minSec: 95, maxSec: 205, cooldownSec: 75, gain: 0.13, freqScale: 0.88, reverbSend: 0.56, rare: true },
+      { id: "tall-grass-sway", label: "Tall Grass Sway", recipe: "grass-sway", minSec: 85, maxSec: 185, cooldownSec: 65, gain: 0.15, freqScale: 0.95, reverbSend: 0.3, rare: true },
     ],
     vignette: {
       title: "Lanterns of Hobbiton",
@@ -286,6 +310,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "page-turn", label: "Page Turn", recipe: "page-turn", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.22, freqScale: 1.0, reverbSend: 0.14 },
       { id: "ember-settle", label: "Ember Settle", recipe: "crackle", minSec: 12, maxSec: 26, cooldownSec: 8, gain: 0.2, freqScale: 0.85, reverbSend: 0.18 },
       { id: "muffled-birdsong", label: "Muffled Birdsong", recipe: "songbird", minSec: 18, maxSec: 38, cooldownSec: 14, gain: 0.14, freqScale: 0.82, reverbSend: 0.3 },
+      { id: "parchment-leaf", label: "Parchment Turn", recipe: "page-turn", minSec: 90, maxSec: 195, cooldownSec: 70, gain: 0.14, freqScale: 0.9, reverbSend: 0.16, rare: true },
+      { id: "teacup-clink", label: "Teacup Clink", recipe: "teacup-clink", minSec: 105, maxSec: 220, cooldownSec: 80, gain: 0.12, freqScale: 1.0, reverbSend: 0.2, rare: true },
     ],
     vignette: {
       title: "There and Back Again",
@@ -326,6 +352,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "teacup-clink", label: "Teacup Clink", recipe: "clink", minSec: 24, maxSec: 50, cooldownSec: 18, gain: 0.16, freqScale: 1.0, reverbSend: 0.22 },
       { id: "firework-thump", label: "Muffled Firework", recipe: "firework", minSec: 35, maxSec: 70, cooldownSec: 30, gain: 0.18, freqScale: 0.72, reverbSend: 0.4 },
       { id: "timber-creak", label: "Oak Timber Creak", recipe: "creak", minSec: 20, maxSec: 44, cooldownSec: 16, gain: 0.2, freqScale: 0.92, reverbSend: 0.2 },
+      { id: "parchment-turn", label: "Parchment Turn", recipe: "page-turn", minSec: 90, maxSec: 195, cooldownSec: 70, gain: 0.14, freqScale: 0.88, reverbSend: 0.18, rare: true },
+      { id: "distant-clock-chime", label: "Mantel Chime", recipe: "clock-chime", minSec: 120, maxSec: 240, cooldownSec: 95, gain: 0.13, freqScale: 0.92, reverbSend: 0.42, rare: true },
     ],
     vignette: {
       title: "Hearthside Tale",
@@ -366,6 +394,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "woodland-birds", label: "Woodland Birds", recipe: "songbird", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.2, freqScale: 1.12, reverbSend: 0.42 },
       { id: "bridge-hoofbeats", label: "Bridge Hoofbeats", recipe: "hoofbeats", minSec: 28, maxSec: 58, cooldownSec: 24, gain: 0.18, freqScale: 1.0, reverbSend: 0.46 },
       { id: "moss-drips", label: "Moss Drips", recipe: "drip", minSec: 10, maxSec: 22, cooldownSec: 7, gain: 0.2, freqScale: 1.15, reverbSend: 0.5 },
+      { id: "harp-harmonic", label: "Harp Harmonic", recipe: "harp-fifth", minSec: 110, maxSec: 230, cooldownSec: 85, gain: 0.14, freqScale: 1.0, reverbSend: 0.62, rare: true },
+      { id: "pebble-eddy", label: "Pebble Eddy", recipe: "pebble-eddy", minSec: 85, maxSec: 185, cooldownSec: 65, gain: 0.15, freqScale: 1.05, reverbSend: 0.42, rare: true },
     ],
     vignette: {
       title: "Terraces of Imladris",
@@ -406,6 +436,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "night-bird", label: "Night Bird", recipe: "owl", minSec: 22, maxSec: 46, cooldownSec: 18, gain: 0.2, freqScale: 1.25, reverbSend: 0.54 },
       { id: "foliage-rustle", label: "Foliage Rustle", recipe: "leaves", minSec: 13, maxSec: 28, cooldownSec: 9, gain: 0.2, freqScale: 0.92, reverbSend: 0.3 },
       { id: "courtyard-echo", label: "Courtyard Echo", recipe: "drip", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.18, freqScale: 0.85, reverbSend: 0.65 },
+      { id: "distant-harp", label: "Distant Harp", recipe: "harp-fifth", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.13, freqScale: 0.92, reverbSend: 0.66, rare: true },
+      { id: "autumn-leaf-sway", label: "Autumn Leaf Sway", recipe: "grass-sway", minSec: 85, maxSec: 190, cooldownSec: 68, gain: 0.14, freqScale: 0.9, reverbSend: 0.36, rare: true },
     ],
     vignette: {
       title: "Evenstar Vespers",
@@ -446,6 +478,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "courtyard-murmur", label: "Courtyard Murmur", recipe: "murmur", minSec: 15, maxSec: 32, cooldownSec: 11, gain: 0.18, freqScale: 1.0, reverbSend: 0.36 },
       { id: "limestone-arches", label: "Limestone Draft", recipe: "whistle", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.16, freqScale: 0.95, reverbSend: 0.48 },
       { id: "bronze-bell", label: "Bronze Citadel Bell", recipe: "bell", minSec: 30, maxSec: 62, cooldownSec: 26, gain: 0.22, freqScale: 0.92, reverbSend: 0.65 },
+      { id: "banner-snap", label: "Banner Snap", recipe: "banner-snap", minSec: 85, maxSec: 185, cooldownSec: 65, gain: 0.15, freqScale: 1.0, reverbSend: 0.36, rare: true },
+      { id: "watchman-bell", label: "Watchman Bell", recipe: "watch-bell", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.14, freqScale: 1.0, reverbSend: 0.68, rare: true },
     ],
     vignette: {
       title: "The White Tree",
@@ -486,6 +520,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "watchman-steps", label: "Watchman Footsteps", recipe: "footsteps", minSec: 20, maxSec: 42, cooldownSec: 16, gain: 0.2, freqScale: 1.0, reverbSend: 0.45 },
       { id: "night-banner", label: "Night Banner", recipe: "banner", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.22, freqScale: 0.88, reverbSend: 0.32 },
       { id: "signal-horn", label: "Distant Signal Horn", recipe: "horn", minSec: 34, maxSec: 70, cooldownSec: 30, gain: 0.22, freqScale: 1.0, reverbSend: 0.7 },
+      { id: "stone-whistle", label: "Stonework Whistle", recipe: "stone-whistle", minSec: 90, maxSec: 195, cooldownSec: 70, gain: 0.13, freqScale: 0.94, reverbSend: 0.58, rare: true },
+      { id: "watchman-bell", label: "Watchman Bell", recipe: "watch-bell", minSec: 120, maxSec: 240, cooldownSec: 95, gain: 0.14, freqScale: 0.88, reverbSend: 0.7, rare: true },
     ],
     vignette: {
       title: "Beacons of Gondor",
@@ -526,6 +562,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "forest-doves", label: "Woodland Doves", recipe: "owl", minSec: 18, maxSec: 38, cooldownSec: 14, gain: 0.18, freqScale: 1.35, reverbSend: 0.45 },
       { id: "mirror-shimmer", label: "Mirror Shimmer", recipe: "shimmer", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.2, freqScale: 1.0, reverbSend: 0.65 },
       { id: "trunk-creak", label: "Mallorn Trunk Creak", recipe: "creak", minSec: 24, maxSec: 50, cooldownSec: 18, gain: 0.16, freqScale: 0.82, reverbSend: 0.35 },
+      { id: "crystal-chime", label: "Crystal Chime", recipe: "crystal-chime", minSec: 105, maxSec: 225, cooldownSec: 80, gain: 0.13, freqScale: 1.05, reverbSend: 0.68, rare: true },
+      { id: "mallorn-bough", label: "Mallorn Bough", recipe: "creak", minSec: 95, maxSec: 205, cooldownSec: 75, gain: 0.12, freqScale: 1.12, reverbSend: 0.42, rare: true },
     ],
     vignette: {
       title: "Leaves of Caras Galadhon",
@@ -566,6 +604,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "owl-hush", label: "Owl Hush", recipe: "owl", minSec: 24, maxSec: 50, cooldownSec: 20, gain: 0.18, freqScale: 1.05, reverbSend: 0.55 },
       { id: "starlit-swell", label: "Starlit Swell", recipe: "shimmer", minSec: 20, maxSec: 42, cooldownSec: 16, gain: 0.2, freqScale: 0.88, reverbSend: 0.7 },
       { id: "silver-leaves", label: "Silver Leaves", recipe: "leaves", minSec: 14, maxSec: 30, cooldownSec: 10, gain: 0.18, freqScale: 1.0, reverbSend: 0.36 },
+      { id: "crystal-harmonic", label: "Crystal Harmonic", recipe: "crystal-chime", minSec: 110, maxSec: 235, cooldownSec: 85, gain: 0.12, freqScale: 0.94, reverbSend: 0.72, rare: true },
+      { id: "elven-harp-fifth", label: "Elven Harp Fifth", recipe: "harp-fifth", minSec: 120, maxSec: 240, cooldownSec: 95, gain: 0.12, freqScale: 1.06, reverbSend: 0.72, rare: true },
     ],
     vignette: {
       title: "Mirror of Galadriel",
@@ -606,6 +646,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "abyssal-rumble", label: "Abyssal Rumble", recipe: "rumble", minSec: 20, maxSec: 44, cooldownSec: 16, gain: 0.36, freqScale: 0.7, reverbSend: 0.75 },
       { id: "stone-settling", label: "Stone Settling", recipe: "creak", minSec: 22, maxSec: 48, cooldownSec: 18, gain: 0.22, freqScale: 0.62, reverbSend: 0.7 },
       { id: "deep-drums", label: "Drums in the Deep", recipe: "drum", minSec: 36, maxSec: 75, cooldownSec: 32, gain: 0.28, freqScale: 0.85, reverbSend: 0.82 },
+      { id: "stair-pebbles", label: "Stair Pebbles", recipe: "pebble-skitter", minSec: 95, maxSec: 210, cooldownSec: 75, gain: 0.14, freqScale: 0.95, reverbSend: 0.74, rare: true },
+      { id: "subterranean-groan", label: "Deep Earth Groan", recipe: "sub-groan", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.18, freqScale: 0.85, reverbSend: 0.78, rare: true },
     ],
     vignette: {
       title: "Halls of Khazad-dûm",
@@ -646,6 +688,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "hull-creak", label: "Timber Hull Creak", recipe: "creak", minSec: 15, maxSec: 32, cooldownSec: 11, gain: 0.22, freqScale: 0.85, reverbSend: 0.24 },
       { id: "sail-snap", label: "Canvas Sail Snap", recipe: "sail-snap", minSec: 18, maxSec: 38, cooldownSec: 14, gain: 0.22, freqScale: 1.0, reverbSend: 0.28 },
       { id: "shingle-tide", label: "Shingle Tide", recipe: "wave", minSec: 11, maxSec: 22, cooldownSec: 8, gain: 0.24, freqScale: 1.25, reverbSend: 0.3 },
+      { id: "moored-rigging", label: "Moored Rigging", recipe: "rigging-creak", minSec: 90, maxSec: 195, cooldownSec: 70, gain: 0.14, freqScale: 1.0, reverbSend: 0.34, rare: true },
+      { id: "dock-slap", label: "Dock Water-Slap", recipe: "dock-slap", minSec: 85, maxSec: 185, cooldownSec: 65, gain: 0.15, freqScale: 1.0, reverbSend: 0.38, rare: true },
     ],
     vignette: {
       title: "White Shores Westward",
@@ -686,6 +730,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "harbour-bell", label: "Distant Harbour Bell", recipe: "bell", minSec: 28, maxSec: 58, cooldownSec: 24, gain: 0.2, freqScale: 0.82, reverbSend: 0.65 },
       { id: "rigging-creak", label: "Rigging Creak", recipe: "creak", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.2, freqScale: 0.9, reverbSend: 0.28 },
       { id: "ocean-wash", label: "Deep Ocean Wash", recipe: "wave", minSec: 14, maxSec: 28, cooldownSec: 10, gain: 0.26, freqScale: 0.72, durationScale: 1.3, reverbSend: 0.48 },
+      { id: "moored-rigging", label: "Moored Rigging", recipe: "rigging-creak", minSec: 95, maxSec: 205, cooldownSec: 75, gain: 0.13, freqScale: 0.9, reverbSend: 0.38, rare: true },
+      { id: "dock-slap", label: "Dock Water-Slap", recipe: "dock-slap", minSec: 85, maxSec: 190, cooldownSec: 68, gain: 0.14, freqScale: 0.88, reverbSend: 0.42, rare: true },
     ],
     vignette: {
       title: "The Last Ship West",
@@ -726,6 +772,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "warm-insects", label: "Warm Insects", recipe: "crickets", minSec: 14, maxSec: 30, cooldownSec: 10, gain: 0.14, freqScale: 1.15, reverbSend: 0.2 },
       { id: "orthanc-wind", label: "Orthanc Spire Wind", recipe: "whistle", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.18, freqScale: 0.88, reverbSend: 0.48 },
       { id: "courtyard-stillness", label: "Courtyard Leaves", recipe: "leaves", minSec: 13, maxSec: 28, cooldownSec: 9, gain: 0.2, freqScale: 0.96, reverbSend: 0.28 },
+      { id: "parchment-turn", label: "Parchment Turn", recipe: "page-turn", minSec: 95, maxSec: 205, cooldownSec: 75, gain: 0.14, freqScale: 0.96, reverbSend: 0.24, rare: true },
+      { id: "garden-grass-sway", label: "Orchard Grass", recipe: "grass-sway", minSec: 85, maxSec: 185, cooldownSec: 65, gain: 0.14, freqScale: 1.04, reverbSend: 0.3, rare: true },
     ],
     vignette: {
       title: "Orchards of Nan Curunír",
@@ -766,6 +814,8 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       { id: "crebain-caws", label: "Distant Crebain", recipe: "crow", minSec: 22, maxSec: 46, cooldownSec: 18, gain: 0.2, freqScale: 1.0, reverbSend: 0.52 },
       { id: "timber-groan", label: "Timber Groan", recipe: "creak", minSec: 16, maxSec: 34, cooldownSec: 12, gain: 0.24, freqScale: 0.72, reverbSend: 0.45 },
       { id: "smoky-wind", label: "Smoky Pit Wind", recipe: "wind-gust", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.28, freqScale: 0.8, reverbSend: 0.44 },
+      { id: "anvil-double-strike", label: "Anvil Double-Strike", recipe: "anvil-strike", minSec: 105, maxSec: 225, cooldownSec: 80, gain: 0.14, freqScale: 0.94, reverbSend: 0.65, rare: true },
+      { id: "quench-hiss", label: "Iron Quench Hiss", recipe: "quench-hiss", minSec: 95, maxSec: 210, cooldownSec: 75, gain: 0.15, freqScale: 0.95, reverbSend: 0.42, rare: true },
     ],
     vignette: {
       title: "The Caverns of Orthanc",

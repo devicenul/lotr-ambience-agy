@@ -436,9 +436,13 @@ function render(): void {
   const sfxPillsHtml = spec.sfx
     .map((s) => {
       const activeCls = firingSfxTimers.has(s.id) ? " firing" : "";
-      return `<button type="button" class="sfx-pill${activeCls}" data-sfx-id="${escapeHtml(s.id)}" title="Click to preview ${escapeHtml(s.label)}">
+      const rareCls = s.rare ? " sfx-rare" : "";
+      const titleText = s.rare
+        ? `Rare ambient detail — click to preview ${s.label}`
+        : `Click to preview ${s.label}`;
+      return `<button type="button" class="sfx-pill${rareCls}${activeCls}" data-sfx-id="${escapeHtml(s.id)}" title="${escapeHtml(titleText)}">
         <span class="pill-dot"></span>
-        <span>${escapeHtml(s.label)}</span>
+        <span class="pill-label">${escapeHtml(s.label)}</span>
       </button>`;
     })
     .join("");
