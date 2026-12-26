@@ -141,7 +141,7 @@ let isSliderDragging = false;
 let pendingRenderAfterSlider = false;
 let latestRequestSeq = 0;
 
-const app = new App({ name: "Middle-earth Ambience", version: "1.1.0" }, {});
+const app = new App({ name: "Middle-earth Ambience", version: "1.2.0" }, {});
 
 const engine = new MiddleEarthAudioEngine({
   onSfxFired: (soundId, durationMs) => {
