@@ -29,7 +29,7 @@ If you use **`lotr-theme-rotator`**, Middle-earth Ambience watches its `state.js
 
 Prefer to linger in Lothlórien while coding in a Mordor theme? Click any realm in the panel (or ask your agent) to switch to **Manual** mode anytime, and toggle back to **Auto** whenever you're ready.
 
-## 9 Realms, 16 Soundscapes
+## 11 Realms, 20 Soundscapes
 
 Every realm has its own tailored daytime and nighttime atmosphere (with Mordor and Moria staying eternally dark):
 
@@ -44,6 +44,8 @@ Every realm has its own tailored daytime and nighttime atmosphere (with Mordor a
 | **Isengard** | Stone courtyard wind, distant cogs and crows | Deep caverns, forge bellows, rumbling machinery |
 | **Mines of Moria** | *(Dark only)* | Vast cavernous air, water drips, distant stone echoes |
 | **Mordor** | *(Dark only)* | Volcanic rumble, ash wind, distant ember crackles |
+| **Edoras** | Sweeping plains wind, banners, distant hoofbeats & war-horn | Alpine night wind, gate brazier, distant owl & Hardanger drone |
+| **The Argonath** | Rushing river gorge, cliff water-slap, canoe paddle & eagle | Deep nocturnal Anduin current, echoing cliff slap & solemn horn |
 
 ## Drop-In Custom Audio & Lyria Overrides
 

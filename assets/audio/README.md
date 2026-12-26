@@ -1,6 +1,6 @@
 # Drop-In Audio Overrides (`assets/audio/`)
 
-`lotr-ambience` ships with a 100% self-contained procedural Web Audio engine across all 16 Middle-earth variants, requiring zero external audio files or network access.
+`lotr-ambience` ships with a 100% self-contained procedural Web Audio engine across all 20 Middle-earth variants, requiring zero external audio files or network access.
 
 If you want to replace any procedural air bed, ambient SFX, or musical vignette with custom recordings (for example, **Lyria-generated musical vignettes** or **CC0 field recordings**), drop audio files into this directory using the layout below. **No code changes or rebuilds are required** — the MCP server automatically scans `assets/audio/` and streams matching clips to the sidecar UI.
 
@@ -19,7 +19,7 @@ assets/audio/
 Supported formats (checked in priority order): `.opus`, `.mp3`, `.wav`.
 Keep each clip under **700 KiB** so base64 transfer over MCP stays well under the 1 MiB message limit (Opus at 48–64 kbps easily fits 60–90 seconds in < 600 KiB).
 
-## Valid `<variantId>` Folders (16 Variants)
+## Valid `<variantId>` Folders (20 Variants)
 
 | Realm | Light Variant | Dark Variant |
 | --- | --- | --- |
@@ -32,6 +32,8 @@ Keep each clip under **700 KiB** so base64 transfer over MCP stays well under th
 | Mines of Moria | *(Dark only)* | `moria-dark` |
 | The Grey Havens | `grey-havens-light` | `grey-havens-dark` |
 | Isengard | `isengard-light` | `isengard-dark` |
+| Edoras | `edoras-light` | `edoras-dark` |
+| The Argonath | `argonath-light` | `argonath-dark` |
 
 ## Example
 

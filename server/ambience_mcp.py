@@ -61,6 +61,8 @@ REALMS: list[dict[str, Any]] = [
     {"id": "moria", "name": "Mines of Moria", "darkOnly": True, "modes": ["dark"]},
     {"id": "grey-havens", "name": "The Grey Havens", "darkOnly": False, "modes": ["light", "dark"]},
     {"id": "isengard", "name": "Isengard", "darkOnly": False, "modes": ["light", "dark"]},
+    {"id": "edoras", "name": "Edoras", "darkOnly": False, "modes": ["light", "dark"]},
+    {"id": "argonath", "name": "The Argonath", "darkOnly": False, "modes": ["light", "dark"]},
 ]
 
 REALM_MAP: dict[str, dict[str, Any]] = {r["id"]: r for r in REALMS}
@@ -83,6 +85,10 @@ VALID_VARIANTS: tuple[str, ...] = (
     "grey-havens-dark",
     "isengard-light",
     "isengard-dark",
+    "edoras-light",
+    "edoras-dark",
+    "argonath-light",
+    "argonath-dark",
 )
 VALID_VARIANT_SET = set(VALID_VARIANTS)
 
@@ -118,6 +124,16 @@ REALM_ALIASES: dict[str, str] = {
     "isengard": "isengard",
     "isengard-light": "isengard",
     "isengard-dark": "isengard",
+    "edoras": "edoras",
+    "edoras-theme": "edoras",
+    "edoras-light": "edoras",
+    "edoras-dark": "edoras",
+    "rohan": "edoras",
+    "argonath": "argonath",
+    "the-argonath": "argonath",
+    "argonath-theme": "argonath",
+    "argonath-light": "argonath",
+    "argonath-dark": "argonath",
 }
 
 DEFAULT_PREFS: dict[str, Any] = {

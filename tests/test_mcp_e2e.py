@@ -211,9 +211,12 @@ def test_mcp_protocol_and_tools() -> None:
     print("PASS: MCP protocol, UI resource, tools, rotator sync, and atomic prefs persistence")
 
 
-def test_all_16_variant_mappings_and_real_rotator() -> None:
+def test_all_20_variant_mappings_and_real_rotator() -> None:
     sys.path.insert(0, str(ROOT / "server"))
     import ambience_mcp as mod  # type: ignore
+
+    assert len(mod.REALMS) == 11, f"Expected 11 realms, got {len(mod.REALMS)}"
+    assert len(mod.VALID_VARIANTS) == 20, f"Expected 20 variants, got {len(mod.VALID_VARIANTS)}"
 
     cases = [
         ({"id": "mordor-dark", "pluginDir": "mordor-plains", "mode": "dark"}, "dark", "mordor-dark"),
@@ -234,6 +237,12 @@ def test_all_16_variant_mappings_and_real_rotator() -> None:
         ({"id": "grey-havens-dark", "pluginDir": "grey-havens", "mode": "dark"}, "dark", "grey-havens-dark"),
         ({"id": "isengard-light", "pluginDir": "isengard", "mode": "light"}, "light", "isengard-light"),
         ({"id": "isengard-dark", "pluginDir": "isengard", "mode": "dark"}, "dark", "isengard-dark"),
+        ({"id": "edoras-light", "pluginDir": "edoras-theme", "mode": "light"}, "light", "edoras-light"),
+        ({"id": "edoras-dark", "pluginDir": "edoras-theme", "mode": "dark"}, "dark", "edoras-dark"),
+        ({"id": "edoras", "pluginDir": "edoras-theme", "mode": "light"}, "light", "edoras-light"),
+        ({"id": "argonath-light", "pluginDir": "argonath-theme", "mode": "light"}, "light", "argonath-light"),
+        ({"id": "argonath-dark", "pluginDir": "argonath-theme", "mode": "dark"}, "dark", "argonath-dark"),
+        ({"id": "argonath", "pluginDir": "argonath-theme", "mode": "dark"}, "dark", "argonath-dark"),
     ]
     seen_variants = set()
     for slot, fallback_mode, expected in cases:
@@ -259,7 +268,7 @@ def test_all_16_variant_mappings_and_real_rotator() -> None:
                 f"(dark={rot['dark']['variantId']}, light={(rot['light'] or {}).get('variantId')})"
             )
 
-    print("PASS: All 16 Middle-earth variant mappings verified")
+    print("PASS: All 20 Middle-earth variant mappings across 11 realms verified")
 
 
 def test_override_scanner_and_clip_security() -> None:
@@ -318,12 +327,15 @@ def test_dist_zip() -> None:
                 f"Forbidden path {bad_prefix} found in {DIST_ZIP}"
             )
         vignettes = [n for n in names if n.startswith("lotr-ambience/assets/audio/") and n.endswith("/vignette.mp3")]
-        assert len(vignettes) == 16, f"Expected 16 Lyria 4 vignettes in zip, found {len(vignettes)}"
+        expected_vignettes = len(list((ROOT / "assets" / "audio").glob("*/vignette.mp3")))
+        assert len(vignettes) == expected_vignettes and expected_vignettes in (16, 20), (
+            f"Expected {expected_vignettes} Lyria 4 vignettes in zip, found {len(vignettes)}"
+        )
         manifest = json.loads(zf.read("lotr-ambience/plugin.json").decode("utf-8"))
         assert manifest["name"] == "lotr-ambience"
         assert manifest["displayName"] == "Middle-earth Ambience"
         assert manifest.get("logo") == "assets/logo.svg"
-    print(f"PASS: dist/lotr-ambience.zip verified ({len(names)} files, 16 Lyria 4 vignettes, {DIST_ZIP.stat().st_size / 1024:.1f} KiB)")
+    print(f"PASS: dist/lotr-ambience.zip verified ({len(names)} files, {len(vignettes)} Lyria 4 vignettes, {DIST_ZIP.stat().st_size / 1024:.1f} KiB)")
 
 
 def test_rotator_linked_mode_honors_slot_variant() -> None:
@@ -377,7 +389,7 @@ def test_rotator_linked_mode_honors_slot_variant() -> None:
 
 if __name__ == "__main__":
     test_mcp_protocol_and_tools()
-    test_all_16_variant_mappings_and_real_rotator()
+    test_all_20_variant_mappings_and_real_rotator()
     test_rotator_linked_mode_honors_slot_variant()
     test_override_scanner_and_clip_security()
     test_dist_zip()

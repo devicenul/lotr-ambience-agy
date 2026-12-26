@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Generate and master up to 48 sparse, subtle 18-second Middle-earth musical
-vignettes (3 slots per each of the 16 realm/day-night variants) using Google's
+Generate and master up to 60 sparse, subtle 18-second Middle-earth musical
+vignettes (3 slots per each of the 20 realm/day-night variants) using Google's
 Lyria 4 (`lyria-4`) via the Gemini Interactions API, plus ffmpeg loudness
 normalization (-24 LUFS), smooth fade-in/out, and 96 kbps stereo MP3 encoding
 for universal Web Audio API decoding.
@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parent.parent
 AUDIO_ROOT = ROOT / "assets" / "audio"
 RAW_CACHE = Path.home() / ".cache" / "lotr-ambience-lyria-raw"
 
-# 16 variants x 3 slots = 48 distinct acoustic prompts:
+# 20 variants x 3 slots = 60 distinct acoustic prompts:
 #   index 0 (slot 1): primary motif (existing prompts preserved verbatim)
 #   index 1 (slot 2): sparser harmonic / atmospheric chordal variation
 #   index 2 (slot 3): intimate solo-instrument melodic phrase
@@ -308,6 +308,74 @@ VIGNETTES: dict[str, tuple[str, str, str]] = {
             "very quiet dynamics, instrumental only, no vocals, no drums."
         ),
     ),
+    "edoras-light": (
+        (
+            "A warm, sweeping 20-second acoustic plains vignette for solo Hardanger fiddle and a low "
+            "open-fifth cello drone in D Dorian, 64 BPM. Sunlit windswept grassland warmth, "
+            "unhurried lyrical phrasing, very soft dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An open, sunlit 20-second sparse harmonic vignette for sustained warm viola and cello "
+            "open fifths with resonant sympathetic Nordic fiddle overtones in G Mixolydian, 60 BPM. "
+            "Golden hilltop plains calm, very quiet dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An intimate, noble 20-second solo acoustic melodic vignette for unaccompanied Nordic violin "
+            "played with warm open-string resonance in D Dorian, 64 BPM. Gentle sunlit plains phrasing "
+            "with natural pauses, very soft dynamics, instrumental only, no vocals, no percussion."
+        ),
+    ),
+    "edoras-dark": (
+        (
+            "A hushed, reflective 20-second nocturnal vignette for solo Nordic fiddle over a warm low "
+            "cello and viola drone in D minor, 56 BPM. Starlit timber hall calm, delicate legato phrasing, "
+            "very quiet dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "A quiet, ember-warm 20-second atmospheric chordal vignette for sustained muted low cello "
+            "and viola open fifths shifting gently in A Dorian, 54 BPM. Starlit windswept hilltop night, "
+            "whisper-quiet swells, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An intimate, wistful 20-second solo acoustic melodic vignette for unaccompanied Hardanger "
+            "fiddle played softly near the fingerboard in D minor, 56 BPM. Nocturnal hall stillness "
+            "with lingering pauses, very soft dynamics, instrumental only, no vocals, no percussion."
+        ),
+    ),
+    "argonath-light": (
+        (
+            "A solemn, monumental 20-second canyon vignette for a single distant low French horn phrase "
+            "over expansive resonant low strings in C Dorian, 58 BPM. Sunlit stone river gorge awe, "
+            "spacious natural reverb, very soft dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An expansive, majestic 20-second sparse harmonic vignette for sustained low cellos, violas, "
+            "and faint distant muted brass open fifths in G minor, 56 BPM. Towering sunlit canyon cliff "
+            "stillness, wide resonant chords, very quiet dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An intimate, dignified 20-second solo acoustic melodic vignette for unaccompanied distant "
+            "muted French horn echoing softly across vast canyon walls in C Dorian, 58 BPM. Slow noble "
+            "phrase with generous silence, very soft dynamics, instrumental only, no vocals, no percussion."
+        ),
+    ),
+    "argonath-dark": (
+        (
+            "A deep, nocturnal 20-second river-gorge vignette for bowed cello and contrabass with faint "
+            "distant muted brass fifths over cavern reverb in C minor, 52 BPM. Moonlit river stillness, "
+            "solemn and spacious, very quiet dynamics, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "A hushed, cavernous 20-second atmospheric chordal vignette for deep contrabass and muted "
+            "low strings holding slow open intervals in F Dorian, 50 BPM. Moonlit stone gorge serenity, "
+            "whisper-quiet swells, instrumental only, no vocals, no percussion."
+        ),
+        (
+            "An intimate, contemplative 20-second solo acoustic melodic vignette for unaccompanied deep "
+            "bowed cello echoing softly in a nocturnal stone gorge in C minor, 52 BPM. Slow unhurried "
+            "phrase with long pauses, very quiet dynamics, instrumental only, no vocals, no percussion."
+        ),
+    ),
 }
 
 
@@ -485,7 +553,7 @@ def process_one(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Generate and master Lyria 4 Middle-earth musical vignettes (up to 3 per variant, 48 total)."
+        description="Generate and master Lyria 4 Middle-earth musical vignettes (up to 3 per variant, 60 total)."
     )
     parser.add_argument(
         "--count",
@@ -510,7 +578,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--variant",
         choices=sorted(VIGNETTES.keys()),
         default=None,
-        help="Target a single variant ID (e.g., rivendell-light) instead of all 16 variants.",
+        help="Target a single variant ID (e.g., rivendell-light) instead of all 20 variants.",
     )
     return parser.parse_args(argv)
 

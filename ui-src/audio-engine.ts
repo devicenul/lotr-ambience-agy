@@ -2134,6 +2134,113 @@ export class MiddleEarthAudioEngine {
         });
         break;
       }
+
+      case "horse-whinny": {
+        // Distant plains horse whinny: descending formant-filtered sawtooth with subtle vocal warble
+        dur = 1.65 * dScale;
+        const safeDur = Math.max(0.03, 1.25 * dScale);
+        const safeAttack = Math.min(0.09, safeDur * 0.85);
+        const osc = ctx.createOscillator();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(640 * fScale, now);
+        osc.frequency.exponentialRampToValueAtTime(340 * fScale, now + safeDur);
+
+        const vib = ctx.createOscillator();
+        vib.type = "sine";
+        vib.frequency.value = randRange(11, 14);
+        const vibGain = ctx.createGain();
+        vibGain.gain.value = 26 * fScale;
+        vib.connect(vibGain);
+        vibGain.connect(osc.frequency);
+
+        const formant = ctx.createBiquadFilter();
+        formant.type = "bandpass";
+        formant.frequency.setValueAtTime(1180 * fScale, now);
+        formant.frequency.exponentialRampToValueAtTime(720 * fScale, now + safeDur);
+        formant.Q.value = 3.2;
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 1650 * fScale;
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.24, now + safeAttack);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + safeDur);
+
+        osc.connect(formant);
+        formant.connect(lp);
+        lp.connect(env);
+        env.connect(ch.input);
+
+        osc.start(now);
+        vib.start(now);
+        osc.stop(now + safeDur + 0.05);
+        vib.stop(now + safeDur + 0.05);
+
+        // Soft distant breathy air onset
+        spawnNoise("pink", 0.35 * dScale, "bandpass", 920 * fScale, 540 * fScale, 2.0, 0.04, 0.16, 0);
+        break;
+      }
+
+      case "fire-crackle": {
+        // Warm crackling gate brazier / timber hearth with soft ember bed and gentle pops
+        dur = 2.6 * dScale;
+        spawnNoise("brown", dur, "lowpass", 320 * fScale, 190 * fScale, 1.1, 0.45, 0.46, 0);
+        const pops = 5 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < pops; i++) {
+          const t = randRange(0.08, Math.max(0.2, dur - 0.25));
+          const f = randRange(950, 2100) * fScale;
+          spawnNoise("pink", randRange(0.03, 0.065), "bandpass", f, f * 0.62, 2.6, 0.005, randRange(0.2, 0.38), t);
+        }
+        break;
+      }
+
+      case "hardanger-bow": {
+        // Faint Hardanger-style bowed open-fifth drone harmonic with warm lowpass bloom
+        dur = 4.6 * dScale;
+        const rootHz = 293.66 * fScale; // D4
+        const fifthHz = rootHz * 1.498; // A4
+        spawnTone("sawtooth", rootHz * 0.5, rootHz * 0.502, dur * 0.95, 1.25, 0.2, 0, {
+          type: "lowpass",
+          freqStart: 480 * fScale,
+          freqEnd: 920 * fScale,
+          q: 1.3,
+        });
+        spawnTone("sawtooth", rootHz, rootHz * 1.003, dur * 0.88, 1.35, 0.14, 0.18, {
+          type: "lowpass",
+          freqStart: 640 * fScale,
+          freqEnd: 1180 * fScale,
+          q: 1.4,
+        });
+        spawnTone("triangle", fifthHz, fifthHz * 1.002, dur * 0.82, 1.4, 0.12, 0.32, {
+          type: "lowpass",
+          freqStart: 950 * fScale,
+          freqEnd: 1420 * fScale,
+          q: 1.1,
+        });
+        break;
+      }
+
+      case "paddle-dip": {
+        // Soft wooden canoe paddle dip into river water with warm swirl and gentle trailing drops
+        dur = 2.2 * dScale;
+        spawnTone("sine", 148 * fScale, 74 * fScale, 0.32, 0.02, 0.3, 0, {
+          type: "lowpass",
+          freqStart: 520 * fScale,
+        });
+        spawnNoise("pink", 1.15 * dScale, "bandpass", 460 * fScale, 240 * fScale, 1.4, 0.14, 0.42, 0.04);
+        spawnNoise("brown", 1.35 * dScale, "lowpass", 280 * fScale, 130 * fScale, 1.0, 0.22, 0.36, 0.12);
+        for (let i = 0; i < 3; i++) {
+          const t = 0.72 + i * randRange(0.24, 0.36);
+          const f = randRange(620, 1040) * fScale;
+          spawnTone("sine", f, f * 1.28, 0.11, 0.012, 0.12 * (1 - i * 0.2), t, {
+            type: "lowpass",
+            freqStart: 1900,
+          });
+        }
+        break;
+      }
     }
 
     ch.cleanup(dur);

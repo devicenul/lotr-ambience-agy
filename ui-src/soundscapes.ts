@@ -14,7 +14,11 @@ export type VariantId =
   | "grey-havens-light"
   | "grey-havens-dark"
   | "isengard-light"
-  | "isengard-dark";
+  | "isengard-dark"
+  | "edoras-light"
+  | "edoras-dark"
+  | "argonath-light"
+  | "argonath-dark";
 
 export type RealmId =
   | "mordor"
@@ -25,7 +29,9 @@ export type RealmId =
   | "lothlorien"
   | "moria"
   | "grey-havens"
-  | "isengard";
+  | "isengard"
+  | "edoras"
+  | "argonath";
 
 export type SfxRecipe =
   | "rumble"
@@ -86,7 +92,11 @@ export type SfxRecipe =
   | "anvil-strike"
   | "quench-hiss"
   | "volcanic-crack"
-  | "chain-clank";
+  | "chain-clank"
+  | "horse-whinny"
+  | "fire-crackle"
+  | "hardanger-bow"
+  | "paddle-dip";
 
 export interface BedSpec {
   label: string;
@@ -156,6 +166,8 @@ export const REALM_LIST: Array<{
   { id: "moria", name: "Mines of Moria", shortName: "Moria", darkOnly: true },
   { id: "grey-havens", name: "The Grey Havens", shortName: "Grey Havens", darkOnly: false },
   { id: "isengard", name: "Isengard", shortName: "Isengard", darkOnly: false },
+  { id: "edoras", name: "Edoras", shortName: "Edoras", darkOnly: false },
+  { id: "argonath", name: "The Argonath", shortName: "Argonath", darkOnly: false },
 ];
 
 export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
@@ -828,6 +840,174 @@ export const SOUNDSCAPES: Record<VariantId, SoundscapeSpec> = {
       motif: [[0, 2], [1, 1.5], [4, 2], [3, 1.5], [1, 1.5], [0, 3]],
       droneIntervals: [-12, -6],
       reverbSend: 0.64,
+    },
+  },
+
+  "edoras-light": {
+    variantId: "edoras-light",
+    realm: "edoras",
+    realmName: "Edoras",
+    mode: "light",
+    tagline: "Wind-swept golden hill-fort of Meduseld above the plains of Rohan",
+    reverbProfile: "valley",
+    bed: {
+      label: "Sweeping Plains Wind",
+      noise: "pink",
+      lowpassHz: 820,
+      bandpassHz: 430,
+      bandpassQ: 0.95,
+      lfoHz: 0.075,
+      lfoDepthHz: 110,
+      gain: 0.28,
+      reverbSend: 0.34,
+    },
+    sfx: [
+      { id: "plains-wind", label: "Plains Wind", recipe: "wind-gust", minSec: 9, maxSec: 20, cooldownSec: 7, gain: 0.28, freqScale: 1.08, reverbSend: 0.38 },
+      { id: "banner-snap", label: "Banner Cloth Snap", recipe: "banner-snap", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.22, freqScale: 1.0, reverbSend: 0.32 },
+      { id: "distant-hoofbeats", label: "Distant Hoofbeats", recipe: "hoofbeats", minSec: 22, maxSec: 46, cooldownSec: 18, gain: 0.18, freqScale: 0.95, reverbSend: 0.42 },
+      { id: "meadow-grass", label: "Meadow Grass Sway", recipe: "grass-sway", minSec: 10, maxSec: 22, cooldownSec: 7, gain: 0.22, freqScale: 1.02, reverbSend: 0.28 },
+      { id: "plains-hawk", label: "Distant Hawk", recipe: "eagle", minSec: 24, maxSec: 52, cooldownSec: 20, gain: 0.18, freqScale: 1.08, reverbSend: 0.54 },
+      { id: "hall-timber", label: "Timber Hall Creak", recipe: "creak", minSec: 18, maxSec: 38, cooldownSec: 14, gain: 0.18, freqScale: 0.9, reverbSend: 0.26 },
+      { id: "horse-whinny", label: "Distant Horse Whinny", recipe: "horse-whinny", minSec: 105, maxSec: 225, cooldownSec: 80, gain: 0.14, freqScale: 1.0, reverbSend: 0.48, rare: true },
+      { id: "war-horn", label: "Distant War-Horn", recipe: "horn", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.15, freqScale: 1.05, reverbSend: 0.64, rare: true },
+    ],
+    vignette: {
+      title: "Golden Hall of Meduseld",
+      modeName: "D Dorian",
+      rootMidi: 62,
+      scale: [0, 2, 3, 5, 7, 9, 10, 12],
+      voice: "cello",
+      tempoSec: 1.05,
+      durationSec: 18,
+      motif: [[0, 2], [2, 1.5], [4, 2], [5, 1.5], [4, 1.5], [2, 1.5], [0, 3]],
+      droneIntervals: [-12, -5],
+      reverbSend: 0.5,
+    },
+  },
+
+  "edoras-dark": {
+    variantId: "edoras-dark",
+    realm: "edoras",
+    realmName: "Edoras",
+    mode: "dark",
+    tagline: "Starlit watchfires and warm timber hearth atop the windswept hill",
+    reverbProfile: "valley",
+    bed: {
+      label: "Alpine Night Wind",
+      noise: "brown",
+      lowpassHz: 490,
+      bandpassHz: 220,
+      bandpassQ: 1.1,
+      lfoHz: 0.055,
+      lfoDepthHz: 70,
+      gain: 0.28,
+      reverbSend: 0.38,
+    },
+    sfx: [
+      { id: "alpine-wind", label: "Alpine Night Wind", recipe: "wind-gust", minSec: 10, maxSec: 22, cooldownSec: 7, gain: 0.26, freqScale: 0.86, reverbSend: 0.42 },
+      { id: "gate-brazier", label: "Gate Brazier", recipe: "fire-crackle", minSec: 8, maxSec: 18, cooldownSec: 6, gain: 0.24, freqScale: 0.96, reverbSend: 0.24 },
+      { id: "night-banner", label: "Distant Banner Flutter", recipe: "banner-snap", minSec: 14, maxSec: 30, cooldownSec: 10, gain: 0.18, freqScale: 0.88, reverbSend: 0.36 },
+      { id: "timber-creak", label: "Timber Hall Creak", recipe: "creak", minSec: 18, maxSec: 38, cooldownSec: 14, gain: 0.18, freqScale: 0.85, reverbSend: 0.28 },
+      { id: "night-owl", label: "Distant Owl", recipe: "owl", minSec: 24, maxSec: 50, cooldownSec: 20, gain: 0.18, freqScale: 0.95, reverbSend: 0.52 },
+      { id: "soft-grass", label: "Soft Grass Sway", recipe: "grass-sway", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.18, freqScale: 0.92, reverbSend: 0.32 },
+      { id: "hardanger-drone", label: "Hardanger Harmonic", recipe: "hardanger-bow", minSec: 110, maxSec: 230, cooldownSec: 85, gain: 0.14, freqScale: 1.0, reverbSend: 0.58, rare: true },
+      { id: "watchman-horn", label: "Watchman Horn", recipe: "horn", minSec: 120, maxSec: 240, cooldownSec: 95, gain: 0.14, freqScale: 0.92, reverbSend: 0.68, rare: true },
+    ],
+    vignette: {
+      title: "Watchfires of the Riddermark",
+      modeName: "D Minor",
+      rootMidi: 62,
+      scale: [0, 2, 3, 5, 7, 8, 10, 12],
+      voice: "cello",
+      tempoSec: 1.18,
+      durationSec: 18,
+      motif: [[0, 2], [2, 1.5], [3, 2], [4, 1.5], [2, 1.5], [0, 3]],
+      droneIntervals: [-12, -5],
+      reverbSend: 0.56,
+    },
+  },
+
+  "argonath-light": {
+    variantId: "argonath-light",
+    realm: "argonath",
+    realmName: "The Argonath",
+    mode: "light",
+    tagline: "Towering stone Kings guarding the sunlit river gorge of the Anduin",
+    reverbProfile: "citadel",
+    bed: {
+      label: "Anduin Gorge Current",
+      noise: "pink",
+      lowpassHz: 840,
+      bandpassHz: 390,
+      bandpassQ: 0.85,
+      lfoHz: 0.085,
+      lfoDepthHz: 115,
+      gain: 0.32,
+      reverbSend: 0.48,
+    },
+    sfx: [
+      { id: "canyon-wash", label: "River Canyon Wash", recipe: "wave", minSec: 9, maxSec: 18, cooldownSec: 7, gain: 0.3, freqScale: 1.05, reverbSend: 0.5 },
+      { id: "cliff-water-slap", label: "Cliff Water-Slap", recipe: "dock-slap", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.22, freqScale: 0.96, reverbSend: 0.54 },
+      { id: "gorge-wind", label: "High Gorge Wind", recipe: "wind-gust", minSec: 11, maxSec: 24, cooldownSec: 8, gain: 0.26, freqScale: 1.04, reverbSend: 0.52 },
+      { id: "canyon-eagle", label: "Canyon Eagle", recipe: "eagle", minSec: 24, maxSec: 52, cooldownSec: 20, gain: 0.18, freqScale: 0.96, reverbSend: 0.64 },
+      { id: "river-eddy", label: "Pebble Eddy", recipe: "pebble-eddy", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.2, freqScale: 1.0, reverbSend: 0.46 },
+      { id: "canoe-paddle", label: "Canoe Paddle Dip", recipe: "paddle-dip", minSec: 14, maxSec: 30, cooldownSec: 10, gain: 0.2, freqScale: 1.0, reverbSend: 0.42 },
+      { id: "cliff-pebbles", label: "Cliff Pebble Skitter", recipe: "pebble-skitter", minSec: 95, maxSec: 210, cooldownSec: 75, gain: 0.14, freqScale: 0.94, reverbSend: 0.66, rare: true },
+      { id: "canyon-whistle", label: "Canyon Wind-Whistle", recipe: "stone-whistle", minSec: 110, maxSec: 230, cooldownSec: 85, gain: 0.13, freqScale: 0.92, reverbSend: 0.64, rare: true },
+    ],
+    vignette: {
+      title: "Pillars of the Kings",
+      modeName: "C Dorian",
+      rootMidi: 60,
+      scale: [0, 2, 3, 5, 7, 9, 10, 12],
+      voice: "brass",
+      tempoSec: 1.22,
+      durationSec: 18,
+      motif: [[0, 2], [4, 2], [5, 1.5], [4, 1.5], [3, 2], [2, 1.5], [0, 3]],
+      droneIntervals: [-12, -5],
+      reverbSend: 0.66,
+    },
+  },
+
+  "argonath-dark": {
+    variantId: "argonath-dark",
+    realm: "argonath",
+    realmName: "The Argonath",
+    mode: "dark",
+    tagline: "Moonlit river narrows gliding beneath silent colossal stone sentinels",
+    reverbProfile: "cavern",
+    bed: {
+      label: "Nocturnal River Current",
+      noise: "brown",
+      lowpassHz: 520,
+      bandpassHz: 210,
+      bandpassQ: 0.95,
+      lfoHz: 0.065,
+      lfoDepthHz: 85,
+      gain: 0.34,
+      reverbSend: 0.58,
+    },
+    sfx: [
+      { id: "deep-current", label: "Deep River Current", recipe: "wave", minSec: 10, maxSec: 20, cooldownSec: 7, gain: 0.3, freqScale: 0.82, reverbSend: 0.58 },
+      { id: "echoing-cliff-slap", label: "Echoing Cliff Slap", recipe: "dock-slap", minSec: 12, maxSec: 26, cooldownSec: 9, gain: 0.22, freqScale: 0.86, reverbSend: 0.64 },
+      { id: "hollow-breeze", label: "Hollow Canyon Breeze", recipe: "wind-gust", minSec: 13, maxSec: 28, cooldownSec: 9, gain: 0.24, freqScale: 0.8, reverbSend: 0.58 },
+      { id: "gorge-owl", label: "Faint Gorge Owl", recipe: "owl", minSec: 26, maxSec: 54, cooldownSec: 22, gain: 0.16, freqScale: 0.9, reverbSend: 0.64 },
+      { id: "night-paddle", label: "Canoe Paddle Dip", recipe: "paddle-dip", minSec: 15, maxSec: 32, cooldownSec: 11, gain: 0.18, freqScale: 0.92, reverbSend: 0.5 },
+      { id: "stone-pebble", label: "Distant Stone Pebble", recipe: "pebble-skitter", minSec: 22, maxSec: 46, cooldownSec: 18, gain: 0.16, freqScale: 0.88, reverbSend: 0.68 },
+      { id: "stone-gorge-groan", label: "Stone-Gorge Groan", recipe: "sub-groan", minSec: 115, maxSec: 240, cooldownSec: 90, gain: 0.17, freqScale: 0.86, reverbSend: 0.74, rare: true },
+      { id: "solemn-horn-echo", label: "Solemn Brass Echo", recipe: "horn", minSec: 120, maxSec: 240, cooldownSec: 95, gain: 0.14, freqScale: 0.82, reverbSend: 0.76, rare: true },
+    ],
+    vignette: {
+      title: "Moonlit Anduin Gorge",
+      modeName: "C Minor",
+      rootMidi: 60,
+      scale: [0, 2, 3, 5, 7, 8, 10, 12],
+      voice: "cello",
+      tempoSec: 1.28,
+      durationSec: 19,
+      motif: [[0, 2], [3, 1.5], [4, 2], [3, 1.5], [2, 1.5], [0, 3]],
+      droneIntervals: [-12, -5],
+      reverbSend: 0.72,
     },
   },
 };
