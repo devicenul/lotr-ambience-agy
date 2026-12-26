@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -84,6 +85,9 @@ def test_mcp_protocol_and_tools() -> None:
                 str(data_dir),
                 "--rotator-state",
                 str(rotator_state),
+                "--update-cache",
+                str(tmp_path / "update_cache.json"),
+                "--no-background-updates",
             ]
         )
         try:
@@ -107,9 +111,13 @@ def test_mcp_protocol_and_tools() -> None:
                 "open_ambience",
                 "set_ambience",
                 "get_ambience_status",
+                "check_for_updates",
+                "pull_plugin_update",
                 "app_get_state",
                 "app_update_prefs",
                 "app_get_audio_clip",
+                "app_check_updates",
+                "app_pull_update",
             ):
                 assert expected in tools, f"Missing tool {expected}"
 
@@ -119,7 +127,13 @@ def test_mcp_protocol_and_tools() -> None:
             assert any(e["type"] == "aux_pane" and e.get("hideFloatingComposer") is True for e in eps)
             assert any(e["type"] == "global" for e in eps)
 
-            for app_only in ("app_get_state", "app_update_prefs", "app_get_audio_clip"):
+            for app_only in (
+                "app_get_state",
+                "app_update_prefs",
+                "app_get_audio_clip",
+                "app_check_updates",
+                "app_pull_update",
+            ):
                 assert tools[app_only]["_meta"]["ui"]["visibility"] == ["app"]
 
             set_props = tools["set_ambience"]["inputSchema"]["properties"]
@@ -129,6 +143,7 @@ def test_mcp_protocol_and_tools() -> None:
                 "vignetteVolume",
                 "vignetteIntervalMin",
                 "vignetteIntervalMax",
+                "updateCheckIntervalHours",
             ):
                 assert field in set_props, f"Missing {field} in set_ambience schema"
 
@@ -151,8 +166,12 @@ def test_mcp_protocol_and_tools() -> None:
             sc = open_call["result"]["structuredContent"]
             assert sc["prefs"]["mode"] == "auto"
             assert sc["prefs"]["masterVolume"] == 0.25
+            assert sc["prefs"]["schemaVersion"] == 1
+            assert sc["prefs"]["updateCheckIntervalHours"] == 12
             assert sc["resolved"]["syncedWithRotator"] is True
             assert sc["resolved"]["variantId"] == "isengard-dark"
+            assert "updates" in sc
+            assert sc["updates"]["installedVersion"] == plugin_manifest["version"]
 
             # Light host theme resolves to shire-light from rotator
             light_state = client.request(
@@ -194,17 +213,37 @@ def test_mcp_protocol_and_tools() -> None:
                 "tools/call",
                 {
                     "name": "app_update_prefs",
-                    "arguments": {"bedVolume": 0.5, "sfxVolume": 0.8, "muted": True},
+                    "arguments": {
+                        "bedVolume": 0.5,
+                        "sfxVolume": 0.8,
+                        "muted": True,
+                        "updateCheckIntervalHours": 24,
+                    },
                 },
             )["result"]["structuredContent"]
             assert upd["prefs"]["bedVolume"] == 0.5
             assert upd["prefs"]["sfxVolume"] == 0.8
             assert upd["prefs"]["muted"] is True
+            assert upd["prefs"]["updateCheckIntervalHours"] == 24
+
+            # 8. check_for_updates (offline via interval=0, does not hit network)
+            client.request(
+                "tools/call",
+                {"name": "app_update_prefs", "arguments": {"updateCheckIntervalHours": 0}},
+            )
+            chk = client.request(
+                "tools/call",
+                {"name": "check_for_updates", "arguments": {"force": False}},
+            )["result"]["structuredContent"]
+            assert chk["installedVersion"] == plugin_manifest["version"]
+            assert chk["updateAvailable"] is False
 
             # Verify prefs.json written atomically on disk
             saved = json.loads((data_dir / "prefs.json").read_text(encoding="utf-8"))
             assert saved["manualRealm"] == "rivendell"
             assert saved["muted"] is True
+            assert saved["schemaVersion"] == 1
+            assert saved["updateCheckIntervalHours"] == 0
         finally:
             client.close()
 
@@ -318,6 +357,7 @@ def test_dist_zip() -> None:
             "lotr-ambience/mcp_config.json",
             "lotr-ambience/assets/logo.svg",
             "lotr-ambience/server/ambience_mcp.py",
+            "lotr-ambience/server/updater.py",
             "lotr-ambience/ui/app.html",
             "lotr-ambience/assets/audio/README.md",
         ):
@@ -387,10 +427,267 @@ def test_rotator_linked_mode_honors_slot_variant() -> None:
     print("PASS: Rotator Linked Mode honors slot['variantId'] in auto mode and respects explicit override")
 
 
+def test_prefs_schema_migration_and_downgrade_safety() -> None:
+    sys.path.insert(0, str(ROOT / "server"))
+    import ambience_mcp as mod  # type: ignore
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+
+        # 1. v0 -> v1 migration creates prefs.v0.bak and stamps schemaVersion=1
+        data_v0 = tmp_path / "data_v0"
+        data_v0.mkdir(parents=True)
+        prefs_file = data_v0 / "prefs.json"
+        original_v0 = {
+            "mode": "manual",
+            "manualRealm": "lothlorien",
+            "masterVolume": 0.42,
+            "muted": True,
+        }
+        prefs_file.write_text(json.dumps(original_v0, indent=2), encoding="utf-8")
+
+        engine = mod.AmbienceEngine(
+            plugin_root=ROOT,
+            data_dir=data_v0,
+            update_cache_path=tmp_path / "cache1.json",
+            enable_background_updates=False,
+        )
+        bak_file = data_v0 / "prefs.v0.bak"
+        assert bak_file.is_file(), "Expected prefs.v0.bak backup to be created"
+        assert json.loads(bak_file.read_text(encoding="utf-8")) == original_v0
+
+        assert engine.prefs["schemaVersion"] == mod.PREFS_SCHEMA_VERSION
+        assert engine.prefs["manualRealm"] == "lothlorien"
+        assert engine.prefs["masterVolume"] == 0.42
+        assert engine.prefs["muted"] is True
+        assert engine.prefs["updateCheckIntervalHours"] == 12
+
+        persisted = json.loads(prefs_file.read_text(encoding="utf-8"))
+        assert persisted["schemaVersion"] == mod.PREFS_SCHEMA_VERSION
+        assert persisted["updateCheckIntervalHours"] == 12
+
+        # 2. Forward-compatible downgrade safety (schemaVersion > current preserves unknown keys)
+        data_future = tmp_path / "data_future"
+        data_future.mkdir(parents=True)
+        future_file = data_future / "prefs.json"
+        future_data = {
+            "schemaVersion": 99,
+            "mode": "manual",
+            "manualRealm": "moria",
+            "futureFeatureFlag": True,
+            "futureNested": {"k": "v"},
+        }
+        future_file.write_text(json.dumps(future_data), encoding="utf-8")
+
+        migrated_dict, did_migrate = mod.migrate_prefs_dict(future_data, backup_path=future_file)
+        assert did_migrate is False
+        assert migrated_dict["schemaVersion"] == 99
+        assert migrated_dict["futureFeatureFlag"] is True
+        assert not (data_future / "prefs.v99.bak").exists()
+
+        engine_future = mod.AmbienceEngine(
+            plugin_root=ROOT,
+            data_dir=data_future,
+            update_cache_path=tmp_path / "cache2.json",
+            enable_background_updates=False,
+        )
+        assert engine_future.prefs["schemaVersion"] == 99
+        assert engine_future.prefs["futureFeatureFlag"] is True
+        assert engine_future.prefs["futureNested"] == {"k": "v"}
+
+        # Updating a known pref must still preserve unknown future keys and schemaVersion
+        engine_future.update_prefs({"muted": True})
+        reloaded = json.loads(future_file.read_text(encoding="utf-8"))
+        assert reloaded["schemaVersion"] == 99
+        assert reloaded["futureFeatureFlag"] is True
+        assert reloaded["futureNested"] == {"k": "v"}
+        assert reloaded["muted"] is True
+
+    print("PASS: prefs.json schemaVersion migration, .bak backup, and forward-compatible downgrade safety verified")
+
+
+def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
+    import io
+    import urllib.error
+
+    sys.path.insert(0, str(ROOT / "server"))
+    import updater as upd_mod  # type: ignore
+
+    # 1. Semver comparison
+    assert upd_mod.parse_semver("1.2.3") == (1, 2, 3)
+    assert upd_mod.parse_semver("v2.0.1-beta.1") == (2, 0, 1)
+    assert upd_mod.is_newer_version("v1.2.0", "1.1.0") is True
+    assert upd_mod.is_newer_version("1.1.1", "1.1.0") is True
+    assert upd_mod.is_newer_version("1.1.0", "1.1.0") is False
+    assert upd_mod.is_newer_version("1.0.9", "1.1.0") is False
+    assert upd_mod.is_newer_version("not-a-ver", "1.1.0") is False
+
+    # 2. Strict HTTPS allowlist
+    for ok_url in (
+        "https://github.com/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip",
+        "https://objects.githubusercontent.com/github-production-release-asset/foo.zip",
+        "https://release-assets.githubusercontent.com/github-production-release-asset/bar.zip",
+    ):
+        assert upd_mod.validate_download_url(ok_url) == ok_url
+
+    for bad_url in (
+        "http://github.com/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip",
+        "https://evil.example.com/lotr-ambience.zip",
+        "https://github.com.evil.com/lotr-ambience.zip",
+        "https://user:pass@github.com/lotr-ambience.zip",
+        "file:///etc/passwd",
+    ):
+        try:
+            upd_mod.validate_download_url(bad_url)
+            raise AssertionError(f"Expected allowlist rejection for {bad_url}")
+        except ValueError:
+            pass
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+
+        # 3. ETag + 304 Not Modified caching
+        fake_plugin = tmp_path / "plugins" / "lotr-ambience"
+        fake_plugin.mkdir(parents=True)
+        (fake_plugin / "plugin.json").write_text(
+            json.dumps({"name": "lotr-ambience", "version": "1.1.0"}), encoding="utf-8"
+        )
+        cache_path = tmp_path / "update_cache.json"
+        updater = upd_mod.ReleaseUpdater(plugin_root=fake_plugin, cache_path=cache_path)
+
+        seen_headers: list[dict[str, str]] = []
+
+        class _FakeResp:
+            def __init__(self, body: bytes, etag: str) -> None:
+                self._bio = io.BytesIO(body)
+                self.headers = {"ETag": etag}
+
+            def read(self) -> bytes:
+                return self._bio.read()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        release_payload = json.dumps(
+            {
+                "tag_name": "v1.2.0",
+                "html_url": "https://github.com/devicenul/lotr-ambience-agy/releases/tag/v1.2.0",
+                "published_at": "2026-12-26T00:00:00Z",
+                "assets": [
+                    {
+                        "name": "lotr-ambience.zip",
+                        "browser_download_url": "https://github.com/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip",
+                        "size": 12345,
+                    }
+                ],
+            }
+        ).encode("utf-8")
+
+        def mock_opener_200(req, timeout=15):
+            seen_headers.append(dict(req.header_items()))
+            return _FakeResp(release_payload, 'W/"abc123"')
+
+        st1 = updater.check_for_updates(force=True, opener=mock_opener_200)
+        assert st1["updateAvailable"] is True
+        assert st1["latestVersion"] == "1.2.0"
+        assert st1["lastError"] is None
+        assert cache_path.is_file()
+        assert json.loads(cache_path.read_text(encoding="utf-8"))["etag"] == 'W/"abc123"'
+
+        def mock_opener_304(req, timeout=15):
+            seen_headers.append(dict(req.header_items()))
+            raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, None)
+
+        st2 = updater.check_for_updates(force=True, opener=mock_opener_304)
+        assert seen_headers[-1].get("If-none-match") == 'W/"abc123"'
+        assert st2["updateAvailable"] is True
+        assert st2["latestVersion"] == "1.2.0"
+        assert st2["lastError"] is None
+
+        # 4. Zip-Slip, absolute path, symlink, and missing manifest rejection
+        bad_zips = [
+            ("zipslip.zip", [("../escape.txt", b"boom", 0o100644)]),
+            ("abs.zip", [("/etc/evil.txt", b"boom", 0o100644)]),
+            ("symlink.zip", [("lotr-ambience/link", b"/etc/passwd", 0o120777)]),
+            ("nomanifest.zip", [("lotr-ambience/README.md", b"hi", 0o100644)]),
+        ]
+        for fname, entries in bad_zips:
+            zp = tmp_path / fname
+            with zipfile.ZipFile(zp, "w") as zf:
+                for arcname, data, mode in entries:
+                    zi = zipfile.ZipInfo(arcname)
+                    zi.external_attr = (mode & 0xFFFF) << 16
+                    zf.writestr(zi, data)
+            try:
+                upd_mod.validate_and_extract_zip(zp, tmp_path / f"extract_{fname}")
+                raise AssertionError(f"Expected validation failure for {fname}")
+            except ValueError:
+                pass
+
+        # 5. Atomic pull + custom audio preservation
+        custom_sfx = fake_plugin / "assets" / "audio" / "shire-light" / "sfx" / "my_custom_bird.mp3"
+        custom_sfx.parent.mkdir(parents=True, exist_ok=True)
+        custom_sfx.write_bytes(b"ID3-user-custom-audio")
+
+        good_zip = tmp_path / "good_1.2.0.zip"
+        with zipfile.ZipFile(good_zip, "w") as zf:
+            zf.writestr(
+                "lotr-ambience/plugin.json",
+                json.dumps({"name": "lotr-ambience", "version": "1.2.0"}),
+            )
+            zf.writestr("lotr-ambience/server/ambience_mcp.py", "# v1.2.0\n")
+            zf.writestr(
+                "lotr-ambience/assets/audio/shire-light/vignette.mp3",
+                b"ID3-release-vignette",
+            )
+
+        pull_res = updater.pull_update(target_dir=fake_plugin, local_zip_path=good_zip)
+        assert pull_res["ok"] is True
+        assert pull_res["previousVersion"] == "1.1.0"
+        assert pull_res["installedVersion"] == "1.2.0"
+        assert pull_res["reloadRequired"] is True
+        assert pull_res["preservedCustomAudioCount"] == 1
+        assert json.loads((fake_plugin / "plugin.json").read_text(encoding="utf-8"))["version"] == "1.2.0"
+        assert custom_sfx.is_file() and custom_sfx.read_bytes() == b"ID3-user-custom-audio"
+
+        # 6. Atomic swap rollback on failure
+        new_dir = tmp_path / "plugins" / "lotr-ambience.new.test"
+        new_dir.mkdir(parents=True)
+        (new_dir / "plugin.json").write_text(
+            json.dumps({"name": "lotr-ambience", "version": "9.9.9"}), encoding="utf-8"
+        )
+        call_count = {"n": 0}
+
+        def failing_replace(src: Path, dst: Path) -> None:
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                os.replace(src, dst)
+            else:
+                raise OSError("Simulated swap failure")
+
+        try:
+            upd_mod.atomic_swap_dir(new_dir, fake_plugin, replace_fn=failing_replace)
+            raise AssertionError("Expected simulated swap failure")
+        except OSError:
+            pass
+
+        # Original v1.2.0 must be cleanly rolled back
+        assert fake_plugin.is_dir()
+        assert json.loads((fake_plugin / "plugin.json").read_text(encoding="utf-8"))["version"] == "1.2.0"
+        assert custom_sfx.is_file()
+
+    print("PASS: Updater semver, HTTPS allowlist, ETag/304, Zip-Slip rejection, custom audio preservation, and atomic swap + rollback verified")
+
+
 if __name__ == "__main__":
     test_mcp_protocol_and_tools()
     test_all_20_variant_mappings_and_real_rotator()
     test_rotator_linked_mode_honors_slot_variant()
     test_override_scanner_and_clip_security()
+    test_prefs_schema_migration_and_downgrade_safety()
+    test_updater_semver_allowlist_zipslip_and_atomic_swap()
     test_dist_zip()
     print("ALL E2E TESTS PASSED!")

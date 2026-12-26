@@ -15,12 +15,18 @@ import argparse
 import base64
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
+
+try:
+    from updater import ReleaseUpdater
+except ImportError:
+    from .updater import ReleaseUpdater  # type: ignore[no-redef]
 
 SERVER_NAME = "lotr-ambience"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
@@ -136,7 +142,11 @@ REALM_ALIASES: dict[str, str] = {
     "argonath-dark": "argonath",
 }
 
+PREFS_SCHEMA_VERSION = 1
+VALID_UPDATE_INTERVALS = (0, 12, 24)
+
 DEFAULT_PREFS: dict[str, Any] = {
+    "schemaVersion": PREFS_SCHEMA_VERSION,
     "mode": "auto",
     "manualRealm": "shire",
     "dayNightOverride": "auto",
@@ -148,7 +158,68 @@ DEFAULT_PREFS: dict[str, Any] = {
     "vignetteIntervalMin": 4.0,
     "vignetteIntervalMax": 8.0,
     "muted": False,
+    "updateCheckIntervalHours": 12,
 }
+
+
+def _migrate_prefs_v0_to_v1(data: dict[str, Any]) -> dict[str, Any]:
+    out = dict(data)
+    if "updateCheckIntervalHours" not in out:
+        out["updateCheckIntervalHours"] = DEFAULT_PREFS["updateCheckIntervalHours"]
+    return out
+
+
+PREFS_MIGRATIONS: dict[int, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    0: _migrate_prefs_v0_to_v1,
+}
+
+
+def migrate_prefs_dict(
+    data: dict[str, Any],
+    backup_path: Path | None = None,
+) -> tuple[dict[str, Any], bool]:
+    """
+    Migrate a preferences dict up to PREFS_SCHEMA_VERSION.
+    - If ver < PREFS_SCHEMA_VERSION: backs up backup_path to prefs.v<ver>.bak,
+      runs PREFS_MIGRATIONS[v] sequentially, stamps schemaVersion, returns (migrated, True).
+    - If ver > PREFS_SCHEMA_VERSION: preserves all keys without clobbering (forward-compatible
+      downgrade safety), returns (copy, False).
+    - If ver == PREFS_SCHEMA_VERSION: returns (copy, False).
+    """
+    raw_ver = data.get("schemaVersion", 0)
+    if isinstance(raw_ver, bool) or not isinstance(raw_ver, int):
+        try:
+            ver = int(raw_ver)
+        except (TypeError, ValueError):
+            ver = 0
+    else:
+        ver = raw_ver
+
+    if ver < 0:
+        ver = 0
+
+    if ver > PREFS_SCHEMA_VERSION:
+        # Forward-compatible downgrade safety: preserve unknown keys & higher schemaVersion
+        return (dict(data), False)
+
+    if ver == PREFS_SCHEMA_VERSION:
+        return (dict(data), False)
+
+    if backup_path is not None and backup_path.is_file():
+        bak = backup_path.parent / f"{backup_path.stem}.v{ver}.bak"
+        try:
+            shutil.copy2(backup_path, bak)
+        except OSError as exc:
+            print(f"[{SERVER_NAME}] Warning: failed to write backup {bak}: {exc}", file=sys.stderr)
+
+    migrated = dict(data)
+    for v in range(ver, PREFS_SCHEMA_VERSION):
+        fn = PREFS_MIGRATIONS.get(v)
+        if fn is not None:
+            migrated = fn(migrated)
+
+    migrated["schemaVersion"] = PREFS_SCHEMA_VERSION
+    return (migrated, True)
 
 
 def atomic_write_json(path: Path, data: Any) -> None:
@@ -245,6 +316,18 @@ def sanitize_prefs(raw: dict[str, Any] | None) -> dict[str, Any]:
     if not isinstance(raw, dict):
         return p
 
+    # Preserve unknown keys for forward-compatible downgrade safety
+    for k, v in raw.items():
+        if k not in DEFAULT_PREFS:
+            p[k] = v
+
+    # Preserve higher schemaVersion if present; otherwise stamp current version
+    raw_ver = raw.get("schemaVersion")
+    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver > PREFS_SCHEMA_VERSION:
+        p["schemaVersion"] = raw_ver
+    else:
+        p["schemaVersion"] = PREFS_SCHEMA_VERSION
+
     if raw.get("mode") in ("auto", "manual"):
         p["mode"] = raw["mode"]
 
@@ -278,6 +361,14 @@ def sanitize_prefs(raw: dict[str, Any] | None) -> dict[str, Any]:
     if "muted" in raw and isinstance(raw["muted"], bool):
         p["muted"] = raw["muted"]
 
+    if "updateCheckIntervalHours" in raw and not isinstance(raw["updateCheckIntervalHours"], bool):
+        try:
+            iv = int(raw["updateCheckIntervalHours"])
+            if iv in VALID_UPDATE_INTERVALS:
+                p["updateCheckIntervalHours"] = iv
+        except (TypeError, ValueError):
+            pass
+
     return p
 
 
@@ -287,6 +378,8 @@ class AmbienceEngine:
         plugin_root: Path,
         data_dir: Path,
         rotator_state_path: Path | None = None,
+        update_cache_path: Path | None = None,
+        enable_background_updates: bool = True,
     ) -> None:
         self.plugin_root = plugin_root.resolve()
         self.data_dir = data_dir.resolve()
@@ -299,22 +392,59 @@ class AmbienceEngine:
         )
         self.lock = threading.RLock()
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.prefs: dict[str, Any] = self._load_prefs()
+        self.prefs: dict[str, Any] = self.load_prefs()
         self._rotator_cache_key: tuple[int, int, int] | None = None
         self._rotator_cache_val: dict[str, Any] | None = None
         self._overrides_cache_at: float = 0.0
         self._overrides_cache_val: dict[str, Any] | None = None
+        self.updater = ReleaseUpdater(
+            plugin_root=self.plugin_root,
+            cache_path=update_cache_path,
+        )
+        self._stop_event = threading.Event()
+        self._update_thread: threading.Thread | None = None
+        if enable_background_updates and os.environ.get("LOTR_AMBIENCE_DISABLE_BG_UPDATES") != "1":
+            self._start_update_watcher()
 
-    def _load_prefs(self) -> dict[str, Any]:
+    def _start_update_watcher(self) -> None:
+        def _watch() -> None:
+            # Brief non-blocking delay so startup stdio handshake completes first
+            if self._stop_event.wait(2.0):
+                return
+            while not self._stop_event.is_set():
+                try:
+                    with self.lock:
+                        interval = int(self.prefs.get("updateCheckIntervalHours", 12))
+                    if interval > 0 and self.updater.is_check_due(interval):
+                        self.updater.check_for_updates(force=False, interval_hours=interval)
+                except Exception as exc:
+                    print(f"[{SERVER_NAME}] Background update check failed: {exc}", file=sys.stderr)
+                # Wake every 15 minutes to re-evaluate interval due time
+                self._stop_event.wait(900.0)
+
+        t = threading.Thread(target=_watch, name="lotr-ambience-update-watcher", daemon=True)
+        t.start()
+        self._update_thread = t
+
+    def load_prefs(self) -> dict[str, Any]:
         if self.prefs_path.is_file():
             try:
                 raw = json.loads(self.prefs_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    migrated, did_migrate = migrate_prefs_dict(raw, backup_path=self.prefs_path)
+                    prefs = sanitize_prefs(migrated)
+                    if did_migrate:
+                        atomic_write_json(self.prefs_path, prefs)
+                    return prefs
                 return sanitize_prefs(raw)
             except Exception as exc:
                 print(f"[{SERVER_NAME}] Failed to read {self.prefs_path}: {exc}", file=sys.stderr)
         prefs = dict(DEFAULT_PREFS)
         atomic_write_json(self.prefs_path, prefs)
         return prefs
+
+    def _load_prefs(self) -> dict[str, Any]:
+        return self.load_prefs()
 
     def _save_prefs(self) -> None:
         atomic_write_json(self.prefs_path, self.prefs)
@@ -546,6 +676,8 @@ class AmbienceEngine:
                     merged["mode"] = "manual"
 
             for key in DEFAULT_PREFS:
+                if key == "schemaVersion":
+                    continue
                 if key in patch and patch[key] is not None:
                     merged[key] = patch[key]
 
@@ -558,14 +690,24 @@ class AmbienceEngine:
             rotator = self.read_rotator_state()
             resolved = self.resolve_active(host_theme=host_theme)
             overrides = self.scan_audio_overrides()
+            updates = self.updater.get_status()
             return {
                 "prefs": dict(self.prefs),
                 "resolved": resolved,
                 "rotator": rotator,
                 "realms": REALMS,
                 "overrides": overrides,
+                "updates": updates,
                 "serverTimeEpoch": time.time(),
             }
+
+    def check_updates(self, force: bool = False) -> dict[str, Any]:
+        with self.lock:
+            interval = int(self.prefs.get("updateCheckIntervalHours", 12))
+        return self.updater.check_for_updates(force=force, interval_hours=interval)
+
+    def pull_update(self) -> dict[str, Any]:
+        return self.updater.pull_update()
 
     def format_summary_text(self, payload: dict[str, Any]) -> str:
         prefs = payload["prefs"]
@@ -675,6 +817,11 @@ class StdioMCPServer:
                 "type": "boolean",
                 "description": "Mute or unmute ambience playback.",
             },
+            "updateCheckIntervalHours": {
+                "type": "integer",
+                "enum": list(VALID_UPDATE_INTERVALS),
+                "description": "Auto-check cadence in hours: 0 (Off), 12 (2x/day), or 24 (Daily).",
+            },
             "hostTheme": {
                 "type": "string",
                 "enum": ["light", "dark"],
@@ -750,6 +897,7 @@ class StdioMCPServer:
                         },
                         "vignetteIntervalMin": prefs_props["vignetteIntervalMin"],
                         "vignetteIntervalMax": prefs_props["vignetteIntervalMax"],
+                        "updateCheckIntervalHours": prefs_props["updateCheckIntervalHours"],
                     },
                     "additionalProperties": False,
                 },
@@ -814,6 +962,58 @@ class StdioMCPServer:
                 },
                 "_meta": {"ui": {"visibility": ["app"]}},
             },
+            {
+                "name": "check_for_updates",
+                "title": "Check for Ambience Updates",
+                "description": "Check GitHub Releases for a newer version of Middle-earth Ambience (uses ETag caching).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "force": {
+                            "type": "boolean",
+                            "description": "If true, bypass the auto-check interval and query GitHub Releases immediately.",
+                        }
+                    },
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "pull_plugin_update",
+                "title": "Pull Ambience Plugin Update",
+                "description": "Safely download, validate, and atomically install the latest Middle-earth Ambience release.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {},
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "app_check_updates",
+                "title": "Check for Updates (App)",
+                "description": "Trigger an update check from the Ambience UI and return updated state.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "force": {"type": "boolean"},
+                        "hostTheme": {"type": "string", "enum": ["light", "dark"]},
+                    },
+                    "additionalProperties": False,
+                },
+                "_meta": {"ui": {"visibility": ["app"]}},
+            },
+            {
+                "name": "app_pull_update",
+                "title": "Pull Plugin Update (App)",
+                "description": "Download and atomically apply the latest plugin release from the Ambience UI.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "hostTheme": {"type": "string", "enum": ["light", "dark"]},
+                    },
+                    "additionalProperties": False,
+                },
+                "_meta": {"ui": {"visibility": ["app"]}},
+            },
         ]
 
     def _call_tool(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -845,6 +1045,63 @@ class StdioMCPServer:
                     }
                 ],
                 "structuredContent": clip,
+            }
+
+        if name == "check_for_updates":
+            force = bool(args.get("force", False))
+            status = self.engine.check_updates(force=force)
+            if status.get("lastError"):
+                summary = f"Update check failed: {status['lastError']}"
+            elif status.get("updateAvailable"):
+                summary = (
+                    f"Update available: {status.get('latestTag')} "
+                    f"(installed v{status.get('installedVersion')})."
+                )
+            else:
+                summary = f"Middle-earth Ambience v{status.get('installedVersion')} is up to date."
+            return {
+                "content": [{"type": "text", "text": summary}],
+                "structuredContent": status,
+            }
+
+        if name == "pull_plugin_update":
+            res = self.engine.pull_update()
+            summary = (
+                f"Updated Middle-earth Ambience from v{res['previousVersion']} to "
+                f"v{res['installedVersion']}. Reload Antigravity plugins to activate."
+            )
+            return {
+                "content": [{"type": "text", "text": summary}],
+                "structuredContent": res,
+            }
+
+        if name == "app_check_updates":
+            force = bool(args.get("force", True))
+            self.engine.check_updates(force=force)
+            payload = self.engine.get_payload(host_theme=host_theme)
+            return {
+                "content": [{"type": "text", "text": self.engine.format_summary_text(payload)}],
+                "structuredContent": payload,
+            }
+
+        if name == "app_pull_update":
+            res = self.engine.pull_update()
+            payload = self.engine.get_payload(host_theme=host_theme)
+            payload["pullResult"] = {
+                "ok": res["ok"],
+                "previousVersion": res["previousVersion"],
+                "installedVersion": res["installedVersion"],
+                "reloadRequired": res["reloadRequired"],
+                "preservedCustomAudioCount": res["preservedCustomAudioCount"],
+            }
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": f"Updated to v{res['installedVersion']}. Reload Antigravity plugins to activate.",
+                    }
+                ],
+                "structuredContent": payload,
             }
 
         return {
@@ -954,16 +1211,21 @@ def main() -> int:
     parser.add_argument("--plugin-root", default=str(default_root))
     parser.add_argument("--data-dir", default=str(default_data))
     parser.add_argument("--rotator-state", default=None)
+    parser.add_argument("--update-cache", default=None)
+    parser.add_argument("--no-background-updates", action="store_true")
     args = parser.parse_args()
 
     plugin_root = Path(str(default_root) if "${" in args.plugin_root else args.plugin_root)
     data_dir = Path(str(default_data) if "${" in args.data_dir else args.data_dir)
     rotator_state = Path(args.rotator_state) if args.rotator_state else None
+    update_cache = Path(args.update_cache) if args.update_cache else None
 
     engine = AmbienceEngine(
         plugin_root=plugin_root,
         data_dir=data_dir,
         rotator_state_path=rotator_state,
+        update_cache_path=update_cache,
+        enable_background_updates=not args.no_background_updates,
     )
     server = StdioMCPServer(engine)
     server.serve_forever()

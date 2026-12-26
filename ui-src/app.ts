@@ -27,6 +27,24 @@ interface Prefs {
   vignetteIntervalMin: number;
   vignetteIntervalMax: number;
   muted: boolean;
+  updateCheckIntervalHours: 0 | 12 | 24;
+}
+
+interface UpdateStatus {
+  installedVersion: string;
+  latestTag: string | null;
+  latestVersion: string | null;
+  updateAvailable: boolean;
+  releaseUrl: string | null;
+  publishedAt: string | null;
+  assetUrl: string | null;
+  assetSize: number | null;
+  lastCheckedEpoch: number | null;
+  lastError: string | null;
+  reloadRequired: boolean;
+  lastPulledVersion: string | null;
+  checking?: boolean;
+  pulling?: boolean;
 }
 
 interface ResolvedState {
@@ -59,6 +77,7 @@ interface ServerPayload {
     paused?: boolean;
   };
   overrides: OverridesMap;
+  updates?: UpdateStatus;
   serverTimeEpoch?: number;
 }
 
@@ -87,6 +106,7 @@ const DEFAULT_PREFS: Prefs = {
   vignetteIntervalMin: 4.0,
   vignetteIntervalMax: 8.0,
   muted: false,
+  updateCheckIntervalHours: 12,
 };
 
 let hostTheme: "light" | "dark" = "dark";
@@ -111,6 +131,8 @@ let pendingPatch: Partial<Prefs> = {};
 let pollTimer: number | null = null;
 let vignettePlayingTitle: string | null = null;
 let dimmed = false;
+let updateBusy: "checking" | "pulling" | null = null;
+let updateActionError: string | null = null;
 
 // State diffing & active-slider protection
 let lastRenderFingerprint = "";
@@ -180,6 +202,9 @@ function computeRenderFingerprint(): string {
       lightLabel: state.rotator.light?.sourceLabel ?? null,
     },
     overrides: state.overrides,
+    updates: state.updates ?? null,
+    updateBusy,
+    updateActionError,
     running: engine.isRunning(),
     dimmed,
   });
@@ -386,6 +411,72 @@ function updateVignetteButton(): void {
   }
 }
 
+function formatLastChecked(epoch: number | null | undefined): string {
+  if (!epoch || !Number.isFinite(epoch)) return "Not checked yet";
+  const diffSec = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
+  if (diffSec < 60) return "Checked just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Checked ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Checked ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  return `Checked ${diffDay}d ago`;
+}
+
+async function checkUpdatesNow(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = "checking";
+  updateActionError = null;
+  scheduleRender(true);
+  try {
+    const res = await app.callServerTool({
+      name: "app_check_updates",
+      arguments: { force: true, hostTheme },
+    });
+    const sc = res.structuredContent as ServerPayload | undefined;
+    if (sc && sc.prefs) {
+      ++latestRequestSeq;
+      applyServerPayload(sc, false);
+    }
+  } catch (err) {
+    updateActionError = err instanceof Error ? err.message : "Failed to check for updates";
+  } finally {
+    updateBusy = null;
+    scheduleRender(true);
+  }
+}
+
+async function pullUpdateNow(): Promise<void> {
+  if (updateBusy) return;
+  updateBusy = "pulling";
+  updateActionError = null;
+  scheduleRender(true);
+  try {
+    const res = await app.callServerTool({
+      name: "app_pull_update",
+      arguments: { hostTheme },
+    });
+    if (res.isError) {
+      const txt =
+        Array.isArray(res.content) && res.content[0] && "text" in res.content[0]
+          ? String(res.content[0].text)
+          : "Update pull failed";
+      updateActionError = txt;
+    } else {
+      const sc = res.structuredContent as ServerPayload | undefined;
+      if (sc && sc.prefs) {
+        ++latestRequestSeq;
+        applyServerPayload(sc, false);
+      }
+    }
+  } catch (err) {
+    updateActionError = err instanceof Error ? err.message : "Failed to pull update";
+  } finally {
+    updateBusy = null;
+    scheduleRender(true);
+  }
+}
+
 async function toggleMainAudio(): Promise<void> {
   if (!engine.isRunning()) {
     if (state.prefs.muted) {
@@ -432,6 +523,23 @@ function render(): void {
 
   const activeCadence = getActiveCadence(prefs);
   const cadenceLabel = activeCadence ? activeCadence.label : "Custom";
+
+  const upd = state.updates;
+  const installedVer = upd?.installedVersion || "1.1.0";
+  const latestLabel = upd?.latestVersion
+    ? `v${upd.latestVersion}`
+    : upd?.latestTag || "";
+  const updateAvailable = Boolean(upd?.updateAvailable && latestLabel);
+  const reloadRequired = Boolean(upd?.reloadRequired);
+  const updateInterval = prefs.updateCheckIntervalHours ?? 12;
+  const updateErr = updateActionError || upd?.lastError || null;
+  const checkedText = updateErr
+    ? `Check error: ${updateErr}`
+    : updateAvailable
+    ? `${formatLastChecked(upd?.lastCheckedEpoch)}`
+    : upd?.lastCheckedEpoch
+    ? `${formatLastChecked(upd.lastCheckedEpoch)} · Up to date`
+    : "Not checked yet";
 
   const sfxPillsHtml = spec.sfx
     .map((s) => {
@@ -635,6 +743,65 @@ function render(): void {
         </button>
       </div>
     </section>
+
+    <section class="card updates-card">
+      <div class="card-header">
+        <h2 class="card-title">Updates</h2>
+        <div class="update-badges">
+          <span class="badge">v${escapeHtml(installedVer)}</span>
+          ${
+            updateAvailable
+              ? `<span class="badge badge-update-gold">${escapeHtml(latestLabel)} available</span>`
+              : ""
+          }
+        </div>
+      </div>
+
+      <div class="updates-row">
+        <span class="updates-label">Auto-check</span>
+        <div class="cadence-segmented" role="group" aria-label="Update Check Cadence">
+          <button type="button" class="seg-btn${updateInterval === 0 ? " active" : ""}" data-update-interval="0" aria-pressed="${updateInterval === 0 ? "true" : "false"}">
+            Off
+          </button>
+          <button type="button" class="seg-btn${updateInterval === 24 ? " active" : ""}" data-update-interval="24" aria-pressed="${updateInterval === 24 ? "true" : "false"}">
+            Daily (24h)
+          </button>
+          <button type="button" class="seg-btn${updateInterval === 12 ? " active" : ""}" data-update-interval="12" aria-pressed="${updateInterval === 12 ? "true" : "false"}">
+            2×/day (12h)
+          </button>
+        </div>
+      </div>
+
+      <div class="updates-row">
+        <span class="updates-status${updateErr ? " updates-error" : ""}">${escapeHtml(checkedText)}</span>
+        <button type="button" id="btn-check-updates" class="btn-secondary" ${updateBusy ? "disabled" : ""}>
+          ${updateBusy === "checking" ? "Checking…" : "Check Now"}
+        </button>
+      </div>
+
+      ${
+        updateAvailable
+          ? `<div class="updates-action-row">
+              <button type="button" id="btn-pull-update" class="btn-primary btn-pull-update" ${updateBusy ? "disabled" : ""}>
+                ${updateBusy === "pulling" ? "Pulling Update…" : `Pull Update (${escapeHtml(latestLabel)})`}
+              </button>
+              ${
+                upd?.releaseUrl
+                  ? `<a class="release-link" href="${escapeHtml(upd.releaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes ↗</a>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        reloadRequired
+          ? `<div class="updates-reload-notice">
+              Updated to v${escapeHtml(upd?.lastPulledVersion || installedVer)} — reload Antigravity plugins to activate the new version.
+            </div>`
+          : ""
+      }
+    </section>
   `;
 
   bindEvents();
@@ -755,6 +922,26 @@ function bindEvents(): void {
         scheduleRender(true);
       }
     });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-update-interval]").forEach((el) => {
+    el.addEventListener("click", () => {
+      const val = Number(el.dataset.updateInterval);
+      if (val === 0 || val === 12 || val === 24) {
+        persistPrefs({ updateCheckIntervalHours: val }, true);
+        scheduleRender(true);
+      }
+    });
+  });
+
+  const checkBtn = document.getElementById("btn-check-updates");
+  checkBtn?.addEventListener("click", () => {
+    void checkUpdatesNow();
+  });
+
+  const pullBtn = document.getElementById("btn-pull-update");
+  pullBtn?.addEventListener("click", () => {
+    void pullUpdateNow();
   });
 }
 
