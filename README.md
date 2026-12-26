@@ -19,7 +19,7 @@ Sometimes you want your editor to feel a little more like a cozy hobbit hole in 
 Most ambient apps start way too loud and get fatiguing after ten minutes. This one is tuned around a **subtle background loudness philosophy**:
 
 - **Faint by default**: Master volume starts at **25%** with a gentle lowpass ceiling and a soft safety compressor, so you can leave your system volume right where it is.
-- **Uncluttered layering**: Each soundscape pairs a soft, continuous air/room bed with **6 randomized environmental SFX** that drift in across the stereo field with natural pitch and filter variation — usually 2–3 overlapping gently, never a wall of noise.
+- **Uncluttered layering**: Each soundscape pairs a soft, continuous air/room bed with **8 randomized environmental SFX** that drift in across the stereo field with natural pitch and filter variation — usually 2–3 overlapping gently, never a wall of noise.
 - **Rare musical vignettes**: Every few minutes, a brief **15–20 second** procedural acoustic-style motif in a realm-appropriate mode (Phrygian, Dorian, Lydian, Major/minor) fades in softly, gently ducks the SFX while it breathes, and slips back into the mist.
 - **4-second crossfades**: Switching realms or shifting between Light and Dark mode never cuts abruptly.
 

@@ -282,6 +282,8 @@ def test_all_20_variant_mappings_and_real_rotator() -> None:
         ({"id": "argonath-light", "pluginDir": "argonath-theme", "mode": "light"}, "light", "argonath-light"),
         ({"id": "argonath-dark", "pluginDir": "argonath-theme", "mode": "dark"}, "dark", "argonath-dark"),
         ({"id": "argonath", "pluginDir": "argonath-theme", "mode": "dark"}, "dark", "argonath-dark"),
+        ({"id": "meduseld", "pluginDir": "edoras-theme", "mode": "light"}, "light", "edoras-light"),
+        ({"id": "bag-end", "pluginDir": "hobbit-hole", "mode": "dark"}, "dark", "hobbit-hole-dark"),
     ]
     seen_variants = set()
     for slot, fallback_mode, expected in cases:
@@ -503,7 +505,31 @@ def test_prefs_schema_migration_and_downgrade_safety() -> None:
         assert reloaded["futureNested"] == {"k": "v"}
         assert reloaded["muted"] is True
 
-    print("PASS: prefs.json schemaVersion migration, .bak backup, and forward-compatible downgrade safety verified")
+        # 3. Corrupt prefs.json on disk must NOT be overwritten on load
+        data_corrupt = tmp_path / "data_corrupt"
+        data_corrupt.mkdir(parents=True)
+        corrupt_file = data_corrupt / "prefs.json"
+        corrupt_text = "{not valid json!!!"
+        corrupt_file.write_text(corrupt_text, encoding="utf-8")
+        engine_corrupt = mod.AmbienceEngine(
+            plugin_root=ROOT,
+            data_dir=data_corrupt,
+            update_cache_path=tmp_path / "cache3.json",
+            enable_background_updates=False,
+        )
+        assert engine_corrupt.prefs["schemaVersion"] == mod.PREFS_SCHEMA_VERSION
+        assert corrupt_file.read_text(encoding="utf-8") == corrupt_text, "Corrupt prefs.json must not be clobbered"
+        engine_corrupt.stop()
+        assert engine_corrupt._stop_event.is_set()
+
+        # 4. bool and negative schemaVersion rejected consistently
+        for bad_ver in (True, False, -1, -99, "2", 3.5):
+            mig, did_mig = mod.migrate_prefs_dict({"schemaVersion": bad_ver, "mode": "manual"})
+            assert did_mig is True and mig["schemaVersion"] == mod.PREFS_SCHEMA_VERSION
+            san = mod.sanitize_prefs({"schemaVersion": bad_ver})
+            assert san["schemaVersion"] == mod.PREFS_SCHEMA_VERSION
+
+    print("PASS: prefs.json schemaVersion migration, .bak backup, corrupt-file preservation, and downgrade safety verified")
 
 
 def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
@@ -535,6 +561,7 @@ def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
         "https://evil.example.com/lotr-ambience.zip",
         "https://github.com.evil.com/lotr-ambience.zip",
         "https://user:pass@github.com/lotr-ambience.zip",
+        "https://github.com:8443/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip",
         "file:///etc/passwd",
     ):
         try:
@@ -542,6 +569,28 @@ def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
             raise AssertionError(f"Expected allowlist rejection for {bad_url}")
         except ValueError:
             pass
+
+    # Stripped URL returned
+    assert (
+        upd_mod.validate_download_url("  https://github.com/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip  ")
+        == "https://github.com/devicenul/lotr-ambience-agy/releases/download/v1.2.0/lotr-ambience.zip"
+    )
+
+    # 2b. releaseUrl validation
+    assert (
+        upd_mod.validate_release_url("https://github.com/devicenul/lotr-ambience-agy/releases/tag/v1.2.0")
+        == "https://github.com/devicenul/lotr-ambience-agy/releases/tag/v1.2.0"
+    )
+    for bad_rel in (
+        "javascript:alert(1)",
+        "http://github.com/devicenul/lotr-ambience-agy",
+        "https://evil.com/github.com/foo",
+        "https://github.com:8443/devicenul/lotr-ambience-agy",
+        "https://github.com",
+        "",
+        None,
+    ):
+        assert upd_mod.validate_release_url(bad_rel) is None, f"Expected None for {bad_rel!r}"
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -679,7 +728,60 @@ def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
         assert json.loads((fake_plugin / "plugin.json").read_text(encoding="utf-8"))["version"] == "1.2.0"
         assert custom_sfx.is_file()
 
-    print("PASS: Updater semver, HTTPS allowlist, ETag/304, Zip-Slip rejection, custom audio preservation, and atomic swap + rollback verified")
+        # 7. Symlinked target_dir (valid and broken) refused without overwriting
+        symlink_target = tmp_path / "plugins" / "lotr-ambience-link"
+        symlink_target.symlink_to(fake_plugin)
+        try:
+            updater.pull_update(target_dir=symlink_target, local_zip_path=good_zip)
+            raise AssertionError("Expected symlinked target_dir rejection")
+        except ValueError:
+            pass
+
+        broken_symlink = tmp_path / "plugins" / "lotr-ambience-broken"
+        broken_symlink.symlink_to(tmp_path / "nonexistent-target")
+        try:
+            updater.pull_update(target_dir=broken_symlink, local_zip_path=good_zip)
+            raise AssertionError("Expected broken symlink target_dir rejection")
+        except ValueError:
+            pass
+
+        # 8. updateAvailable gated on assetUrl + assetAvailable exposed + bad releaseUrl scrubbed on cache load
+        bad_cache_path = tmp_path / "bad_cache.json"
+        bad_cache_path.write_text(
+            json.dumps(
+                {
+                    "latestTag": "v9.9.9",
+                    "releaseUrl": "javascript:alert(1)",
+                    "assetUrl": None,
+                }
+            ),
+            encoding="utf-8",
+        )
+        upd_no_asset = upd_mod.ReleaseUpdater(plugin_root=fake_plugin, cache_path=bad_cache_path)
+        st_no_asset = upd_no_asset.get_status()
+        assert st_no_asset["assetAvailable"] is False
+        assert st_no_asset["updateAvailable"] is False
+        assert st_no_asset["releaseUrl"] is None
+
+        # 9. preserve_custom_audio_files skips symlinked old_audio & survives file-vs-dir collisions
+        old_p = tmp_path / "old_p"
+        new_p = tmp_path / "new_p"
+        (old_p / "assets" / "audio" / "collide").mkdir(parents=True)
+        (old_p / "assets" / "audio" / "collide" / "custom.mp3").write_bytes(b"ID3")
+        (old_p / "assets" / "audio" / "ok.mp3").write_bytes(b"ID3-ok")
+        (new_p / "assets" / "audio").mkdir(parents=True)
+        # Create a FILE at new_p/assets/audio/collide so mkdir() collides
+        (new_p / "assets" / "audio" / "collide").write_bytes(b"file-not-dir")
+        copied = upd_mod.preserve_custom_audio_files(old_p, new_p)
+        assert copied == 1
+        assert (new_p / "assets" / "audio" / "ok.mp3").is_file()
+
+        old_sym = tmp_path / "old_sym"
+        (old_sym / "assets").mkdir(parents=True)
+        (old_sym / "assets" / "audio").symlink_to(old_p / "assets" / "audio")
+        assert upd_mod.preserve_custom_audio_files(old_sym, tmp_path / "new_sym") == 0
+
+    print("PASS: Updater semver, HTTPS allowlist, ETag/304, Zip-Slip rejection, symlink/collision safety, custom audio preservation, and atomic swap + rollback verified")
 
 
 if __name__ == "__main__":

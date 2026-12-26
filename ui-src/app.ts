@@ -35,6 +35,7 @@ interface UpdateStatus {
   latestTag: string | null;
   latestVersion: string | null;
   updateAvailable: boolean;
+  assetAvailable?: boolean;
   releaseUrl: string | null;
   publishedAt: string | null;
   assetUrl: string | null;
@@ -427,22 +428,30 @@ async function checkUpdatesNow(): Promise<void> {
   if (updateBusy) return;
   updateBusy = "checking";
   updateActionError = null;
-  scheduleRender(true);
+  scheduleRender(false);
   try {
     const res = await app.callServerTool({
       name: "app_check_updates",
       arguments: { force: true, hostTheme },
     });
-    const sc = res.structuredContent as ServerPayload | undefined;
-    if (sc && sc.prefs) {
-      ++latestRequestSeq;
-      applyServerPayload(sc, false);
+    if (res.isError) {
+      const txt =
+        Array.isArray(res.content) && res.content[0] && "text" in res.content[0]
+          ? String(res.content[0].text)
+          : "Failed to check for updates";
+      updateActionError = txt;
+    } else {
+      const sc = res.structuredContent as ServerPayload | undefined;
+      if (sc && sc.prefs) {
+        ++latestRequestSeq;
+        applyServerPayload(sc, false);
+      }
     }
   } catch (err) {
     updateActionError = err instanceof Error ? err.message : "Failed to check for updates";
   } finally {
     updateBusy = null;
-    scheduleRender(true);
+    scheduleRender(false);
   }
 }
 
@@ -450,7 +459,7 @@ async function pullUpdateNow(): Promise<void> {
   if (updateBusy) return;
   updateBusy = "pulling";
   updateActionError = null;
-  scheduleRender(true);
+  scheduleRender(false);
   try {
     const res = await app.callServerTool({
       name: "app_pull_update",
@@ -473,7 +482,7 @@ async function pullUpdateNow(): Promise<void> {
     updateActionError = err instanceof Error ? err.message : "Failed to pull update";
   } finally {
     updateBusy = null;
-    scheduleRender(true);
+    scheduleRender(false);
   }
 }
 
@@ -530,6 +539,10 @@ function render(): void {
     ? `v${upd.latestVersion}`
     : upd?.latestTag || "";
   const updateAvailable = Boolean(upd?.updateAvailable && latestLabel);
+  const safeReleaseUrl =
+    typeof upd?.releaseUrl === "string" && /^https:\/\/github\.com\//i.test(upd.releaseUrl)
+      ? upd.releaseUrl
+      : null;
   const reloadRequired = Boolean(upd?.reloadRequired);
   const updateInterval = prefs.updateCheckIntervalHours ?? 12;
   const updateErr = updateActionError || upd?.lastError || null;
@@ -786,8 +799,8 @@ function render(): void {
                 ${updateBusy === "pulling" ? "Pulling Update…" : `Pull Update (${escapeHtml(latestLabel)})`}
               </button>
               ${
-                upd?.releaseUrl
-                  ? `<a class="release-link" href="${escapeHtml(upd.releaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes ↗</a>`
+                safeReleaseUrl
+                  ? `<a class="release-link" href="${escapeHtml(safeReleaseUrl)}" target="_blank" rel="noopener noreferrer">Release notes ↗</a>`
                   : ""
               }
             </div>`

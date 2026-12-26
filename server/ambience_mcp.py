@@ -111,6 +111,7 @@ REALM_ALIASES: dict[str, str] = {
     "hobbit-hole": "hobbit-hole",
     "hobbit-hole-light": "hobbit-hole",
     "hobbit-hole-dark": "hobbit-hole",
+    "bag-end": "hobbit-hole",
     "rivendell": "rivendell",
     "rivendell-light": "rivendell",
     "rivendell-dark": "rivendell",
@@ -135,6 +136,7 @@ REALM_ALIASES: dict[str, str] = {
     "edoras-light": "edoras",
     "edoras-dark": "edoras",
     "rohan": "edoras",
+    "meduseld": "edoras",
     "argonath": "argonath",
     "the-argonath": "argonath",
     "argonath-theme": "argonath",
@@ -187,16 +189,10 @@ def migrate_prefs_dict(
     - If ver == PREFS_SCHEMA_VERSION: returns (copy, False).
     """
     raw_ver = data.get("schemaVersion", 0)
-    if isinstance(raw_ver, bool) or not isinstance(raw_ver, int):
-        try:
-            ver = int(raw_ver)
-        except (TypeError, ValueError):
-            ver = 0
+    if isinstance(raw_ver, bool) or not isinstance(raw_ver, int) or raw_ver < 0:
+        ver = 0
     else:
         ver = raw_ver
-
-    if ver < 0:
-        ver = 0
 
     if ver > PREFS_SCHEMA_VERSION:
         # Forward-compatible downgrade safety: preserve unknown keys & higher schemaVersion
@@ -321,9 +317,13 @@ def sanitize_prefs(raw: dict[str, Any] | None) -> dict[str, Any]:
         if k not in DEFAULT_PREFS:
             p[k] = v
 
-    # Preserve higher schemaVersion if present; otherwise stamp current version
+    # Preserve higher schemaVersion if present; reject bool, non-int, and negative ints
     raw_ver = raw.get("schemaVersion")
-    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver > PREFS_SCHEMA_VERSION:
+    if (
+        not isinstance(raw_ver, bool)
+        and isinstance(raw_ver, int)
+        and raw_ver > PREFS_SCHEMA_VERSION
+    ):
         p["schemaVersion"] = raw_ver
     else:
         p["schemaVersion"] = PREFS_SCHEMA_VERSION
@@ -426,8 +426,11 @@ class AmbienceEngine:
         t.start()
         self._update_thread = t
 
+    def stop(self) -> None:
+        self._stop_event.set()
+
     def load_prefs(self) -> dict[str, Any]:
-        if self.prefs_path.is_file():
+        if self.prefs_path.exists():
             try:
                 raw = json.loads(self.prefs_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
@@ -436,9 +439,14 @@ class AmbienceEngine:
                     if did_migrate:
                         atomic_write_json(self.prefs_path, prefs)
                     return prefs
-                return sanitize_prefs(raw)
+                print(
+                    f"[{SERVER_NAME}] Unexpected JSON format in {self.prefs_path}; using in-memory defaults without overwriting",
+                    file=sys.stderr,
+                )
+                return dict(DEFAULT_PREFS)
             except Exception as exc:
                 print(f"[{SERVER_NAME}] Failed to read {self.prefs_path}: {exc}", file=sys.stderr)
+                return dict(DEFAULT_PREFS)
         prefs = dict(DEFAULT_PREFS)
         atomic_write_json(self.prefs_path, prefs)
         return prefs
@@ -707,7 +715,11 @@ class AmbienceEngine:
         return self.updater.check_for_updates(force=force, interval_hours=interval)
 
     def pull_update(self) -> dict[str, Any]:
-        return self.updater.pull_update()
+        res = self.updater.pull_update()
+        with self.lock:
+            self._overrides_cache_val = None
+            self._overrides_cache_at = 0.0
+        return res
 
     def format_summary_text(self, payload: dict[str, Any]) -> str:
         prefs = payload["prefs"]
@@ -1190,17 +1202,20 @@ class StdioMCPServer:
             self._send_error(req_id, -32603, f"Internal error: {exc}")
 
     def serve_forever(self) -> None:
-        for raw_line in sys.stdin:
-            line = raw_line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except json.JSONDecodeError as exc:
-                self._send_error(None, -32700, f"Parse error: {exc}")
-                continue
-            if isinstance(msg, dict):
-                self.handle_request(msg)
+        try:
+            for raw_line in sys.stdin:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    self._send_error(None, -32700, f"Parse error: {exc}")
+                    continue
+                if isinstance(msg, dict):
+                    self.handle_request(msg)
+        finally:
+            self.engine.stop()
 
 
 def main() -> int:

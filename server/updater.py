@@ -20,6 +20,7 @@ import posixpath
 import re
 import shutil
 import stat
+import sys
 import tempfile
 import threading
 import time
@@ -108,38 +109,79 @@ def normalize_tag_version(tag: str | None) -> str | None:
         return tag.strip().lstrip("vV") or None
 
 
+def validate_release_url(url: Any) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    stripped = url.strip()
+    if not stripped:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(stripped)
+    except ValueError:
+        return None
+    if parsed.scheme.lower() != "https":
+        return None
+    if parsed.username or parsed.password:
+        return None
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if port not in (None, 443):
+        return None
+    if (parsed.hostname or "").lower() != "github.com":
+        return None
+    if not parsed.path.startswith("/"):
+        return None
+    return stripped
+
+
 def validate_download_url(url: str) -> str:
     if not url or not isinstance(url, str):
         raise ValueError("Download URL is required")
-    parsed = urllib.parse.urlparse(url.strip())
-    if parsed.scheme != "https":
+    stripped = url.strip()
+    parsed = urllib.parse.urlparse(stripped)
+    if parsed.scheme.lower() != "https":
         raise ValueError(f"Only HTTPS download URLs are allowed (got {parsed.scheme!r})")
     if parsed.username or parsed.password:
         raise ValueError("Credentials in download URL are not allowed")
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"Invalid port in download URL: {exc}") from exc
+    if port not in (None, 443):
+        raise ValueError(f"Non-default port {port} is not allowed in download URL")
     host = (parsed.hostname or "").lower()
     if host not in ALLOWED_DOWNLOAD_HOSTS:
         raise ValueError(
             f"Download host {host!r} is not in allowlist ({', '.join(sorted(ALLOWED_DOWNLOAD_HOSTS))})"
         )
-    return url.strip()
+    return stripped
 
 
 class _AllowlistedRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        resolved = urllib.parse.urljoin(req.full_url, newurl)
-        validate_download_url(resolved)
+        resolved = validate_download_url(urllib.parse.urljoin(req.full_url, newurl))
         return super().redirect_request(req, fp, code, msg, headers, resolved)
 
 
+def _unlink_quietly(path: Path) -> None:
+    try:
+        if path.exists() or path.is_symlink():
+            path.unlink()
+    except OSError:
+        pass
+
+
 def _download_file(url: str, dest: Path, max_bytes: int = MAX_ZIP_BYTES) -> int:
-    validate_download_url(url)
+    clean_url = validate_download_url(url)
     opener = urllib.request.build_opener(_AllowlistedRedirectHandler())
     last_exc: Exception | None = None
 
     for attempt in range(1, DOWNLOAD_RETRIES + 1):
         try:
             req = urllib.request.Request(
-                url,
+                clean_url,
                 headers={
                     "User-Agent": USER_AGENT,
                     "Accept": "application/octet-stream",
@@ -178,14 +220,20 @@ def _download_file(url: str, dest: Path, max_bytes: int = MAX_ZIP_BYTES) -> int:
                 return total
         except ValueError:
             # Security or size limit errors are non-retryable
+            _unlink_quietly(dest)
             raise
+        except urllib.error.HTTPError as exc:
+            _unlink_quietly(dest)
+            if 400 <= exc.code < 500 and exc.code not in (408, 429):
+                raise RuntimeError(
+                    f"Failed to download update (HTTP {exc.code}: {exc.reason})"
+                ) from exc
+            last_exc = exc
+            if attempt < DOWNLOAD_RETRIES:
+                time.sleep(0.5 * (2 ** (attempt - 1)))
         except Exception as exc:
             last_exc = exc
-            if dest.exists():
-                try:
-                    dest.unlink()
-                except OSError:
-                    pass
+            _unlink_quietly(dest)
             if attempt < DOWNLOAD_RETRIES:
                 time.sleep(0.5 * (2 ** (attempt - 1)))
 
@@ -289,6 +337,14 @@ def validate_and_extract_zip(zip_path: Path, extract_root: Path) -> tuple[Path, 
     return extracted_dir, manifest_data
 
 
+def _normalize_path_no_follow(path: Path) -> Path:
+    """Normalize parent symlinks without following a symlink at the final path component."""
+    p = Path(path).expanduser()
+    if p.parent == p:
+        return p
+    return p.parent.resolve() / p.name
+
+
 def preserve_custom_audio_files(old_plugin_dir: Path, new_plugin_dir: Path) -> int:
     """
     Copy user-added custom audio files from old_plugin_dir/assets/audio/ into
@@ -296,20 +352,27 @@ def preserve_custom_audio_files(old_plugin_dir: Path, new_plugin_dir: Path) -> i
     """
     old_audio = old_plugin_dir / "assets" / "audio"
     new_audio = new_plugin_dir / "assets" / "audio"
-    if not old_audio.is_dir():
+    if old_audio.is_symlink() or not old_audio.is_dir():
         return 0
 
     copied = 0
     for src in old_audio.rglob("*"):
-        if not src.is_file() or src.is_symlink():
+        if src.is_symlink() or not src.is_file():
             continue
         rel = src.relative_to(old_audio)
         dst = new_audio / rel
-        if dst.exists():
+        if dst.exists() or dst.is_symlink():
             continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-        copied += 1
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+            copied += 1
+        except OSError as exc:
+            print(
+                f"[{PLUGIN_NAME}] Skipping custom audio {rel.as_posix()} due to collision/error: {exc}",
+                file=sys.stderr,
+            )
+            continue
     return copied
 
 
@@ -323,11 +386,17 @@ def atomic_swap_dir(
     `replace_fn` is injectable for failure/rollback testing.
     """
     do_replace = replace_fn or os.replace
-    target_dir = target_dir.resolve()
-    new_dir = new_dir.resolve()
+    target_dir = _normalize_path_no_follow(target_dir)
+    if target_dir.is_symlink():
+        raise ValueError(f"Refusing to overwrite symlinked target directory: {target_dir}")
+    new_dir = _normalize_path_no_follow(new_dir)
+    if new_dir.is_symlink():
+        raise ValueError(f"Refusing to swap symlinked staging directory: {new_dir}")
     bak_dir = target_dir.parent / f"{target_dir.name}.bak.{os.getpid()}"
 
-    if bak_dir.exists():
+    if bak_dir.is_symlink():
+        bak_dir.unlink()
+    elif bak_dir.exists():
         shutil.rmtree(bak_dir)
 
     had_target = target_dir.exists()
@@ -356,11 +425,12 @@ class ReleaseUpdater:
         cache_path: Path | None = None,
         repo: str = GITHUB_REPO,
     ) -> None:
-        self.plugin_root = plugin_root.resolve()
+        self.plugin_root = _normalize_path_no_follow(plugin_root)
         self.cache_path = (cache_path or DEFAULT_CACHE_PATH).resolve()
         self.repo = repo
         self.latest_release_url = f"https://api.github.com/repos/{self.repo}/releases/latest"
         self._lock = threading.RLock()
+        self._check_lock = threading.Lock()
         self._checking = False
         self._pulling = False
         self._reload_required = False
@@ -378,6 +448,7 @@ class ReleaseUpdater:
                             cache[key] = raw[key]
             except Exception:
                 pass
+        cache["releaseUrl"] = validate_release_url(cache.get("releaseUrl"))
         return cache
 
     def _save_cache(self) -> None:
@@ -399,19 +470,26 @@ class ReleaseUpdater:
             installed = self.get_installed_version()
             latest_tag = self._cache.get("latestTag")
             latest_ver = normalize_tag_version(latest_tag)
-            update_available = is_newer_version(latest_tag, installed) and not (
-                self._reload_required
-                and self._last_pulled_version is not None
-                and not is_newer_version(latest_tag, self._last_pulled_version)
+            asset_url = self._cache.get("assetUrl")
+            asset_available = bool(asset_url)
+            update_available = (
+                asset_available
+                and is_newer_version(latest_tag, installed)
+                and not (
+                    self._reload_required
+                    and self._last_pulled_version is not None
+                    and not is_newer_version(latest_tag, self._last_pulled_version)
+                )
             )
             return {
                 "installedVersion": installed,
                 "latestTag": latest_tag,
                 "latestVersion": latest_ver,
                 "updateAvailable": update_available,
-                "releaseUrl": self._cache.get("releaseUrl"),
+                "assetAvailable": asset_available,
+                "releaseUrl": validate_release_url(self._cache.get("releaseUrl")),
                 "publishedAt": self._cache.get("publishedAt"),
-                "assetUrl": self._cache.get("assetUrl"),
+                "assetUrl": asset_url,
                 "assetSize": self._cache.get("assetSize"),
                 "lastCheckedEpoch": self._cache.get("lastCheckedEpoch"),
                 "lastError": self._cache.get("lastError"),
@@ -437,83 +515,82 @@ class ReleaseUpdater:
         interval_hours: int = 12,
         opener: Callable[..., Any] | None = None,
     ) -> dict[str, Any]:
-        with self._lock:
-            if not force and not self.is_check_due(interval_hours):
-                return self.get_status()
-            if self._checking:
-                return self.get_status()
-            self._checking = True
-            cached_etag = self._cache.get("etag")
-
-        try:
-            headers = {
-                "Accept": "application/vnd.github+json",
-                "User-Agent": USER_AGENT,
-            }
-            if cached_etag and isinstance(cached_etag, str):
-                headers["If-None-Match"] = cached_etag
-
-            req = urllib.request.Request(self.latest_release_url, headers=headers, method="GET")
-            open_fn = opener or urllib.request.urlopen
-            now = time.time()
+        with self._check_lock:
+            with self._lock:
+                if not force and not self.is_check_due(interval_hours):
+                    return self.get_status()
+                self._checking = True
+                cached_etag = self._cache.get("etag")
 
             try:
-                with open_fn(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
-                    body = resp.read().decode("utf-8")
-                    etag = resp.headers.get("ETag") if hasattr(resp, "headers") else None
-                    data = json.loads(body)
+                headers = {
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": USER_AGENT,
+                }
+                if cached_etag and isinstance(cached_etag, str):
+                    headers["If-None-Match"] = cached_etag
 
-                if not isinstance(data, dict):
-                    raise ValueError("Unexpected GitHub API response format")
+                req = urllib.request.Request(self.latest_release_url, headers=headers, method="GET")
+                open_fn = opener or urllib.request.urlopen
+                now = time.time()
 
-                tag_name = str(data.get("tag_name") or "").strip() or None
-                release_url = str(data.get("html_url") or "").strip() or None
-                published_at = str(data.get("published_at") or "").strip() or None
+                try:
+                    with open_fn(req, timeout=REQUEST_TIMEOUT_SEC) as resp:
+                        body = resp.read().decode("utf-8")
+                        etag = resp.headers.get("ETag") if hasattr(resp, "headers") else None
+                        data = json.loads(body)
 
-                asset_url: str | None = None
-                asset_size: int | None = None
-                assets = data.get("assets")
-                if isinstance(assets, list):
-                    for asset in assets:
-                        if isinstance(asset, dict) and asset.get("name") == ASSET_NAME:
-                            dl = str(asset.get("browser_download_url") or "").strip()
-                            if dl:
-                                asset_url = dl
-                            if isinstance(asset.get("size"), int):
-                                asset_size = asset["size"]
-                            break
+                    if not isinstance(data, dict):
+                        raise ValueError("Unexpected GitHub API response format")
 
-                with self._lock:
-                    if etag:
-                        self._cache["etag"] = etag
-                    self._cache["latestTag"] = tag_name
-                    self._cache["releaseUrl"] = release_url
-                    self._cache["publishedAt"] = published_at
-                    self._cache["assetUrl"] = asset_url
-                    self._cache["assetSize"] = asset_size
-                    self._cache["lastCheckedEpoch"] = now
-                    self._cache["lastError"] = None
-                    self._save_cache()
+                    tag_name = str(data.get("tag_name") or "").strip() or None
+                    release_url = validate_release_url(data.get("html_url"))
+                    published_at = str(data.get("published_at") or "").strip() or None
 
-            except urllib.error.HTTPError as exc:
-                if exc.code == 304:
+                    asset_url: str | None = None
+                    asset_size: int | None = None
+                    assets = data.get("assets")
+                    if isinstance(assets, list):
+                        for asset in assets:
+                            if isinstance(asset, dict) and asset.get("name") == ASSET_NAME:
+                                dl = str(asset.get("browser_download_url") or "").strip()
+                                if dl:
+                                    asset_url = dl
+                                if isinstance(asset.get("size"), int):
+                                    asset_size = asset["size"]
+                                break
+
                     with self._lock:
+                        if etag:
+                            self._cache["etag"] = etag
+                        self._cache["latestTag"] = tag_name
+                        self._cache["releaseUrl"] = release_url
+                        self._cache["publishedAt"] = published_at
+                        self._cache["assetUrl"] = asset_url
+                        self._cache["assetSize"] = asset_size
                         self._cache["lastCheckedEpoch"] = now
                         self._cache["lastError"] = None
                         self._save_cache()
-                else:
+
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 304:
+                        with self._lock:
+                            self._cache["lastCheckedEpoch"] = now
+                            self._cache["lastError"] = None
+                            self._save_cache()
+                    else:
+                        with self._lock:
+                            self._cache["lastCheckedEpoch"] = now
+                            self._cache["lastError"] = f"HTTP {exc.code}: {exc.reason}"
+                            self._save_cache()
+                except Exception as exc:
                     with self._lock:
                         self._cache["lastCheckedEpoch"] = now
-                        self._cache["lastError"] = f"HTTP {exc.code}: {exc.reason}"
+                        self._cache["lastError"] = str(exc)
                         self._save_cache()
-            except Exception as exc:
+            finally:
                 with self._lock:
-                    self._cache["lastCheckedEpoch"] = now
-                    self._cache["lastError"] = str(exc)
-                    self._save_cache()
-        finally:
-            with self._lock:
-                self._checking = False
+                    self._checking = False
 
         return self.get_status()
 
@@ -527,12 +604,16 @@ class ReleaseUpdater:
         Download (or use local_zip_path for testing), validate, extract, preserve
         custom audio files, and atomically swap the plugin directory.
         """
+        raw_target = target_dir if target_dir is not None else self.plugin_root
+        target = _normalize_path_no_follow(raw_target)
+        if target.is_symlink():
+            raise ValueError(f"Refusing to overwrite symlinked plugin directory: {target}")
+
         with self._lock:
             if self._pulling:
                 raise RuntimeError("An update pull is already in progress")
             self._pulling = True
 
-        target = (target_dir or self.plugin_root).resolve()
         previous_version = self.get_installed_version()
         staging_root: Path | None = None
         new_sibling: Path | None = None
