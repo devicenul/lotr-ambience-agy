@@ -1,9 +1,9 @@
 {
   "mcpServers": {
     "ambience": {
-      "command": "python3",
+      "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/server/ambience_mcp.py",
+        "${PLUGIN_ROOT}/server/launch_mcp.mjs",
         "--plugin-root",
         "${PLUGIN_ROOT}",
         "--data-dir",

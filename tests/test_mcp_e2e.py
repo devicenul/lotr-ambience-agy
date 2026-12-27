@@ -358,6 +358,7 @@ def test_dist_zip() -> None:
             "lotr-ambience/plugin.json",
             "lotr-ambience/mcp_config.json",
             "lotr-ambience/assets/logo.svg",
+            "lotr-ambience/server/launch_mcp.mjs",
             "lotr-ambience/server/ambience_mcp.py",
             "lotr-ambience/server/updater.py",
             "lotr-ambience/ui/app.html",
@@ -730,20 +731,29 @@ def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
 
         # 7. Symlinked target_dir (valid and broken) refused without overwriting
         symlink_target = tmp_path / "plugins" / "lotr-ambience-link"
-        symlink_target.symlink_to(fake_plugin)
+        can_symlink = True
         try:
-            updater.pull_update(target_dir=symlink_target, local_zip_path=good_zip)
-            raise AssertionError("Expected symlinked target_dir rejection")
-        except ValueError:
-            pass
+            symlink_target.symlink_to(fake_plugin, target_is_directory=True)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                can_symlink = False
+            else:
+                raise
 
-        broken_symlink = tmp_path / "plugins" / "lotr-ambience-broken"
-        broken_symlink.symlink_to(tmp_path / "nonexistent-target")
-        try:
-            updater.pull_update(target_dir=broken_symlink, local_zip_path=good_zip)
-            raise AssertionError("Expected broken symlink target_dir rejection")
-        except ValueError:
-            pass
+        if can_symlink:
+            try:
+                updater.pull_update(target_dir=symlink_target, local_zip_path=good_zip)
+                raise AssertionError("Expected symlinked target_dir rejection")
+            except ValueError:
+                pass
+
+            broken_symlink = tmp_path / "plugins" / "lotr-ambience-broken"
+            broken_symlink.symlink_to(tmp_path / "nonexistent-target")
+            try:
+                updater.pull_update(target_dir=broken_symlink, local_zip_path=good_zip)
+                raise AssertionError("Expected broken symlink target_dir rejection")
+            except ValueError:
+                pass
 
         # 8. updateAvailable gated on assetUrl + assetAvailable exposed + bad releaseUrl scrubbed on cache load
         bad_cache_path = tmp_path / "bad_cache.json"
@@ -776,16 +786,72 @@ def test_updater_semver_allowlist_zipslip_and_atomic_swap() -> None:
         assert copied == 1
         assert (new_p / "assets" / "audio" / "ok.mp3").is_file()
 
-        old_sym = tmp_path / "old_sym"
-        (old_sym / "assets").mkdir(parents=True)
-        (old_sym / "assets" / "audio").symlink_to(old_p / "assets" / "audio")
-        assert upd_mod.preserve_custom_audio_files(old_sym, tmp_path / "new_sym") == 0
+        if can_symlink:
+            old_sym = tmp_path / "old_sym"
+            (old_sym / "assets").mkdir(parents=True)
+            (old_sym / "assets" / "audio").symlink_to(old_p / "assets" / "audio", target_is_directory=True)
+            assert upd_mod.preserve_custom_audio_files(old_sym, tmp_path / "new_sym") == 0
 
     print("PASS: Updater semver, HTTPS allowlist, ETag/304, Zip-Slip rejection, symlink/collision safety, custom audio preservation, and atomic swap + rollback verified")
 
 
+def test_node_launcher_cross_platform() -> None:
+    mcp_cfg = json.loads((ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+    srv = mcp_cfg["mcpServers"]["ambience"]
+    assert srv["command"] == "node"
+    assert srv["args"][0] == "${PLUGIN_ROOT}/server/launch_mcp.mjs"
+
+    launcher = ROOT / "server" / "launch_mcp.mjs"
+    assert launcher.is_file(), f"Missing {launcher}"
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        proc = subprocess.Popen(
+            [
+                "node",
+                str(launcher),
+                "--plugin-root",
+                str(ROOT),
+                "--data-dir",
+                str(tmp_path / "data"),
+                "--no-background-updates",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(
+                json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 1,
+                        "method": "initialize",
+                        "params": {"protocolVersion": "2024-11-05"},
+                    }
+                )
+                + "\n"
+            )
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            assert line, f"Launcher exited prematurely; stderr={proc.stderr.read() if proc.stderr else ''}"
+            resp = json.loads(line)
+            assert resp["result"]["serverInfo"]["name"] == "lotr-ambience"
+            plugin_manifest = json.loads((ROOT / "plugin.json").read_text(encoding="utf-8"))
+            assert resp["result"]["serverInfo"]["version"] == plugin_manifest["version"]
+        finally:
+            if proc.stdin:
+                proc.stdin.close()
+            proc.wait(timeout=5)
+    print("PASS: Cross-platform Node MCP launcher verified end-to-end")
+
+
 if __name__ == "__main__":
     test_mcp_protocol_and_tools()
+    test_node_launcher_cross_platform()
     test_all_20_variant_mappings_and_real_rotator()
     test_rotator_linked_mode_honors_slot_variant()
     test_override_scanner_and_clip_security()

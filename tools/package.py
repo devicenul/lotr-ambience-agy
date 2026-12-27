@@ -63,7 +63,7 @@ def main() -> int:
             info = zipfile.ZipInfo(arcname)
             info.date_time = (2026, 1, 1, 0, 0, 0)
             info.compress_type = zipfile.ZIP_DEFLATED
-            mode = 0o755 if rel.as_posix().endswith(".py") else 0o644
+            mode = 0o755 if rel.as_posix().endswith((".py", ".mjs")) else 0o644
             info.external_attr = (mode & 0xFFFF) << 16
             zf.writestr(info, full.read_bytes())
 
