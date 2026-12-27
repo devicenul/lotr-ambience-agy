@@ -266,12 +266,29 @@ function resolveLocalVariant(payload: ServerPayload): ResolvedState {
   };
 }
 
+function syncUiTheme(): void {
+  const effectiveMode: "dark" | "light" =
+    state.resolved?.mode === "light"
+      ? "light"
+      : state.resolved?.mode === "dark"
+        ? "dark"
+        : hostTheme;
+  applyDocumentTheme(effectiveMode);
+  document.documentElement.dataset.theme = effectiveMode;
+  if (effectiveMode !== hostTheme) {
+    document.documentElement.dataset.themeOverride = "true";
+  } else {
+    delete document.documentElement.dataset.themeOverride;
+  }
+}
+
 function applyServerPayload(payload: ServerPayload | undefined, shouldRender = true): void {
   if (!payload || !payload.prefs) return;
   state = {
     ...payload,
     resolved: resolveLocalVariant(payload),
   };
+  syncUiTheme();
 
   engine.setOverrides(state.overrides || {});
   engine.updateSettings({
@@ -1009,7 +1026,6 @@ app.ontoolresult = (result) => {
 app.onhostcontextchanged = (ctx) => {
   if (ctx.theme) {
     hostTheme = ctx.theme === "light" ? "light" : "dark";
-    applyDocumentTheme(ctx.theme);
     state.resolved = resolveLocalVariant(state);
     void engine.setVariant(state.resolved.variantId);
     scheduleRender(true);
@@ -1017,6 +1033,7 @@ app.onhostcontextchanged = (ctx) => {
   if (ctx.styles?.variables) {
     applyHostStyleVariables(ctx.styles.variables);
   }
+  syncUiTheme();
 };
 
 async function init(): Promise<void> {
@@ -1026,11 +1043,11 @@ async function init(): Promise<void> {
     const ctx = app.getHostContext();
     if (ctx?.theme) {
       hostTheme = ctx.theme === "light" ? "light" : "dark";
-      applyDocumentTheme(ctx.theme);
     }
     if (ctx?.styles?.variables) {
       applyHostStyleVariables(ctx.styles.variables);
     }
+    syncUiTheme();
     await fetchState();
     startStatePolling();
   } catch {
